@@ -29,6 +29,7 @@
  * -------------------------------------------------------------------- */
 
 #include "third_party/cmsis_nn/Include/arm_nnsupportfunctions.h"
+#include "pico_tflmicro/rp2040_runtime.h"
 
 /**
  * @ingroup groupSupport
@@ -39,8 +40,10 @@
  * @{
  */
 
-// Uncomment this to try the experimental dual core support on the RP2040.
-#ifndef TFLM_HOST_BUILD
+#ifndef TF_LITE_PICO_MULTICORE_CONV
+#define TF_LITE_PICO_MULTICORE_CONV 1
+#endif
+#if defined(PICO_RP2040) && PICO_RP2040 && TF_LITE_PICO_MULTICORE_CONV
 #define TF_LITE_PICO_MULTICORE
 #endif
 
@@ -300,6 +303,32 @@ static void core1_mat_mul_worker(void) {
     multicore_fifo_push_blocking(ARM_CMSIS_NN_SUCCESS);
 }
 
+#if ARM_NN_RP2040_WORKER
+static int32_t persistent_mat_mul_job(const void *argument)
+{
+    const MatMulArgs *args = argument;
+    MatMulArgs pairs = *args;
+    pairs.rhs_rows_end = args->rhs_rows_end - 1;
+    mat_mul_task(&pairs);
+    if ((args->rhs_rows_end - args->rhs_rows_start) & 1)
+    {
+        const int row = args->rhs_rows_end - 1;
+        const int8_t *weights = args->rhs + row * args->rhs_cols;
+        for (int pixel = 0; pixel < args->lhs_rows; ++pixel)
+        {
+            const int8_t *input = args->lhs + pixel * args->lhs_cols_offset;
+            int32_t acc = args->bias ? args->bias[row] : 0;
+            for (int col = 0; col < args->rhs_cols; ++col)
+                acc += (input[col] + args->lhs_offset) * weights[col];
+            acc = arm_nn_requantize(acc, args->dst_multipliers[row], args->dst_shifts[row]);
+            acc += args->dst_offset;
+            args->dst[pixel * args->rhs_rows + row] = (int8_t)MAX(args->activation_min, MIN(args->activation_max, acc));
+        }
+    }
+    return ARM_CMSIS_NN_SUCCESS;
+}
+#endif
+
 #endif  // TF_LITE_PICO_MULTICORE
 
 /*
@@ -327,6 +356,36 @@ arm_cmsis_nn_status arm_nn_mat_mult_nt_t_s8(const int8_t *lhs,
                                             const int32_t row_address_offset,
                                             const int32_t lhs_cols_offset)
 {
+
+#if ARM_NN_RP2040_WORKER && defined(TF_LITE_PICO_MULTICORE) && !defined(ARM_MATH_DSP) && !defined(ARM_MATH_MVEI)
+    if (lhs_rows > 0 && rhs_rows > 0 && (lhs_rows > 1 || rhs_rows >= 4) &&
+        pico_tflmicro_parallel_work((uint64_t)lhs_rows * rhs_rows * rhs_cols))
+    {
+        MatMulArgs main_args = {0, rhs_rows, lhs, rhs, bias, dst, dst_multipliers, dst_shifts,
+                               lhs_rows, rhs_rows, rhs_cols, lhs_offset, dst_offset,
+                               activation_min, activation_max, lhs_cols_offset};
+        MatMulArgs worker_args = main_args;
+        if (rhs_rows < 4)
+        {
+            const int split = lhs_rows / 2;
+            main_args.lhs_rows = split;
+            worker_args.lhs_rows -= split;
+            worker_args.lhs += split * lhs_cols_offset;
+            worker_args.dst += split * rhs_rows;
+        }
+        else
+        {
+            const int split = (rhs_rows / 4) * 2;
+            main_args.rhs_rows_end = split;
+            worker_args.rhs_rows_start = split;
+        }
+        if (pico_tflmicro_worker_submit(persistent_mat_mul_job, &worker_args))
+        {
+            persistent_mat_mul_job(&main_args);
+            return pico_tflmicro_worker_wait();
+        }
+    }
+#endif
 
 #if defined(ARM_MATH_MVEI)
     int i_items = 0;
@@ -886,7 +945,7 @@ arm_cmsis_nn_status arm_nn_mat_mult_nt_t_s8(const int8_t *lhs,
     }
 #else
 
-#if defined(TF_LITE_PICO_MULTICORE)
+#if defined(TF_LITE_PICO_MULTICORE) && !ARM_NN_RP2040_WORKER
 
     const int32_t mid_range = (rhs_rows / 4) * 2;
 

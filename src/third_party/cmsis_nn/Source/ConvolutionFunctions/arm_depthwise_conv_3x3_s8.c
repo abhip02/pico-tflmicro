@@ -31,6 +31,7 @@
 
 #include "third_party/cmsis_nn/Include/arm_nnfunctions.h"
 #include "third_party/cmsis_nn/Include/arm_nnsupportfunctions.h"
+#include "pico_tflmicro/rp2040_runtime.h"
 
 /**
  *  @ingroup Public
@@ -49,21 +50,18 @@
  *
  */
 
-arm_cmsis_nn_status arm_depthwise_conv_3x3_s8(const cmsis_nn_context *ctx,
-                                              const cmsis_nn_dw_conv_params *dw_conv_params,
-                                              const cmsis_nn_per_channel_quant_params *quant_params,
-                                              const cmsis_nn_dims *input_dims,
-                                              const int8_t *input,
-                                              const cmsis_nn_dims *filter_dims,
-                                              const int8_t *kernel,
-                                              const cmsis_nn_dims *bias_dims,
-                                              const int32_t *bias,
-                                              const cmsis_nn_dims *output_dims,
-                                              int8_t *output)
+static arm_cmsis_nn_status depthwise_3x3_rows(const cmsis_nn_dw_conv_params *dw_conv_params,
+                                             const cmsis_nn_per_channel_quant_params *quant_params,
+                                             const cmsis_nn_dims *input_dims,
+                                             const int8_t *input,
+                                             const cmsis_nn_dims *filter_dims,
+                                             const int8_t *kernel,
+                                             const int32_t *bias,
+                                             const cmsis_nn_dims *output_dims,
+                                             int8_t *output,
+                                             int32_t first_row,
+                                             int32_t end_row)
 {
-    (void)ctx;
-    (void)bias_dims;
-
     const int32_t input_x = input_dims->w;
     const int32_t input_y = input_dims->h;
     const int32_t input_ch = input_dims->c;
@@ -75,7 +73,6 @@ arm_cmsis_nn_status arm_depthwise_conv_3x3_s8(const cmsis_nn_context *ctx,
     const int32_t *output_shift = quant_params->shift;
     const int32_t *output_mult = quant_params->multiplier;
     const int32_t output_x = output_dims->w;
-    const int32_t output_y = output_dims->h;
     const int32_t output_offset = dw_conv_params->output_offset;
     const int32_t input_offset = dw_conv_params->input_offset;
     const int32_t output_activation_min = dw_conv_params->activation.min;
@@ -92,7 +89,9 @@ arm_cmsis_nn_status arm_depthwise_conv_3x3_s8(const cmsis_nn_context *ctx,
         return ARM_CMSIS_NN_ARG_ERROR;
     }
     const int32_t *bias_base = bias;
-    for (int32_t in_h = -pad_y, out_h = 0, out_idx = 0; out_h < output_y; in_h += stride_y, ++out_h)
+    int32_t out_idx = first_row * output_x * output_ch;
+    int32_t in_h = first_row * stride_y - pad_y;
+    for (int32_t out_h = first_row; out_h < end_row; in_h += stride_y, ++out_h)
     {
         for (int32_t in_w = -pad_x, out_w = 0, ker_h_start = MAX(0, -in_h); out_w < output_x; in_w += stride_x, ++out_w)
         {
@@ -275,6 +274,59 @@ arm_cmsis_nn_status arm_depthwise_conv_3x3_s8(const cmsis_nn_context *ctx,
 
     /* Return to application */
     return ARM_CMSIS_NN_SUCCESS;
+}
+
+#if ARM_NN_RP2040_WORKER && defined(TF_LITE_PICO_MULTICORE_CONV) && TF_LITE_PICO_MULTICORE_CONV
+typedef struct {
+    const cmsis_nn_dw_conv_params *params;
+    const cmsis_nn_per_channel_quant_params *quant;
+    const cmsis_nn_dims *input_dims, *filter_dims, *output_dims;
+    const int8_t *input, *kernel;
+    const int32_t *bias;
+    int8_t *output;
+    int32_t first_row, end_row;
+} Depthwise3x3Job;
+
+static int32_t depthwise_3x3_job(const void *argument)
+{
+    const Depthwise3x3Job *job = argument;
+    return depthwise_3x3_rows(job->params, job->quant, job->input_dims, job->input, job->filter_dims,
+                             job->kernel, job->bias, job->output_dims, job->output, job->first_row, job->end_row);
+}
+#endif
+
+arm_cmsis_nn_status arm_depthwise_conv_3x3_s8(const cmsis_nn_context *ctx,
+                                              const cmsis_nn_dw_conv_params *dw_conv_params,
+                                              const cmsis_nn_per_channel_quant_params *quant_params,
+                                              const cmsis_nn_dims *input_dims,
+                                              const int8_t *input,
+                                              const cmsis_nn_dims *filter_dims,
+                                              const int8_t *kernel,
+                                              const cmsis_nn_dims *bias_dims,
+                                              const int32_t *bias,
+                                              const cmsis_nn_dims *output_dims,
+                                              int8_t *output)
+{
+    (void)ctx;
+    (void)bias_dims;
+#if ARM_NN_RP2040_WORKER && defined(TF_LITE_PICO_MULTICORE_CONV) && TF_LITE_PICO_MULTICORE_CONV
+    if (input_dims->n == 1 && output_dims->h >= 2 && output_dims->w > 0 && output_dims->c > 0 &&
+        pico_tflmicro_parallel_work((uint64_t)output_dims->h * output_dims->w * output_dims->c * 9))
+    {
+        const int32_t split = output_dims->h / 2;
+        const Depthwise3x3Job worker_job = {dw_conv_params, quant_params, input_dims, filter_dims, output_dims,
+                                           input, kernel, bias, output, split, output_dims->h};
+        if (pico_tflmicro_worker_submit(depthwise_3x3_job, &worker_job))
+        {
+            const arm_cmsis_nn_status main_result = depthwise_3x3_rows(dw_conv_params, quant_params, input_dims,
+                input, filter_dims, kernel, bias, output_dims, output, 0, split);
+            const int32_t worker_result = pico_tflmicro_worker_wait();
+            return main_result == ARM_CMSIS_NN_SUCCESS ? worker_result : main_result;
+        }
+    }
+#endif
+    return depthwise_3x3_rows(dw_conv_params, quant_params, input_dims, input, filter_dims, kernel, bias,
+                             output_dims, output, 0, output_dims->h);
 }
 
 /**

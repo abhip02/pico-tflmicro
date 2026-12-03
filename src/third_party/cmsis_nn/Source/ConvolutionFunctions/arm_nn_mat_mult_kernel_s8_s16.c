@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright 2010-2024 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-FileCopyrightText: Copyright 2010-2024, 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -21,14 +21,15 @@
  * Title:        arm_nn_mat_mult_kernel_s8_s16.c
  * Description:  Matrix-multiplication function for convolution
  *
- * $Date:        28 October 2024
- * $Revision:    V.2.1.0
+ * $Date:        31 August 2026
+ * $Revision:    V.2.1.1
  *
  * Target :  Arm(R) M-Profile Architecture
  * -------------------------------------------------------------------- */
 
 #include "third_party/cmsis_nn/Include/arm_nnfunctions.h"
 #include "third_party/cmsis_nn/Include/arm_nnsupportfunctions.h"
+#include "pico_tflmicro/rp2040_runtime.h"
 
 /*
  * Matrix-multiplication function for convolution with per-channel requantization.
@@ -36,6 +37,30 @@
  * Refer header file for details.
  *
  */
+
+#if ARM_NN_RP2040_WORKER && defined(TF_LITE_PICO_MULTICORE_CONV) && TF_LITE_PICO_MULTICORE_CONV
+typedef struct {
+    const int8_t *a;
+    const int16_t *b;
+    uint16_t channels;
+    const int32_t *shift, *mult;
+    int32_t offset;
+    int16_t minimum, maximum;
+    int32_t columns, aligned_columns;
+    const int32_t *bias;
+    int32_t stride;
+    int8_t *output;
+} rp2040_conv_mat_job;
+
+static int32_t rp2040_conv_mat_run(const void *argument)
+{
+    const rp2040_conv_mat_job *job = argument;
+    arm_nn_mat_mult_kernel_row_offset_s8_s16(job->a, job->b, job->channels, job->shift, job->mult,
+        job->offset, job->minimum, job->maximum, job->columns, job->aligned_columns,
+        job->bias, job->stride, job->output);
+    return 0;
+}
+#endif
 
 int8_t *arm_nn_mat_mult_kernel_s8_s16(const int8_t *input_a,
                                       const int16_t *input_b,
@@ -50,6 +75,27 @@ int8_t *arm_nn_mat_mult_kernel_s8_s16(const int8_t *input_a,
                                       const int32_t *const output_bias,
                                       int8_t *OPTIONAL_RESTRICT_KEYWORD out_0)
 {
+#if ARM_NN_RP2040_WORKER && defined(TF_LITE_PICO_MULTICORE_CONV) && TF_LITE_PICO_MULTICORE_CONV
+    if (output_ch >= 4 && pico_tflmicro_parallel_work((uint64_t)2 * output_ch * num_col_a))
+    {
+        const int split = (output_ch / 4) * 2;
+        rp2040_conv_mat_job main_job = {input_a, input_b, split, out_shift, out_mult, out_offset,
+            activation_min, activation_max, num_col_a, aligned_num_col_a, output_bias, output_ch, out_0};
+        rp2040_conv_mat_job worker_job = main_job;
+        worker_job.a += split * num_col_a;
+        worker_job.channels = output_ch - split;
+        worker_job.shift += split;
+        worker_job.mult += split;
+        if (worker_job.bias) worker_job.bias += split;
+        worker_job.output += split;
+        if (pico_tflmicro_worker_submit(rp2040_conv_mat_run, &worker_job))
+        {
+            rp2040_conv_mat_run(&main_job);
+            pico_tflmicro_worker_wait();
+            return out_0 + 2 * output_ch;
+        }
+    }
+#endif
 #if !defined(ARM_MATH_MVEI)
     /* set up the second output pointers */
     int8_t *out_1 = out_0 + output_ch;
@@ -220,8 +266,6 @@ int8_t *arm_nn_mat_mult_kernel_s8_s16(const int8_t *input_a,
         ch_0_out_1 = MAX(ch_0_out_1, activation_min);
         ch_0_out_1 = MIN(ch_0_out_1, activation_max);
         *out_1++ = (int8_t)ch_0_out_1;
-        out_mult++;
-        out_shift++;
     }
 
     out_0 += output_ch;

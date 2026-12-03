@@ -30,6 +30,62 @@
 
 #include "third_party/cmsis_nn/Include/arm_nnfunctions.h"
 #include "third_party/cmsis_nn/Include/arm_nnsupportfunctions.h"
+#include "pico_tflmicro/rp2040_runtime.h"
+
+#if ARM_NN_RP2040_WORKER && defined(TF_LITE_PICO_MULTICORE_FC) && TF_LITE_PICO_MULTICORE_FC
+typedef struct
+{
+    const cmsis_nn_fc_params *fc_params;
+    const cmsis_nn_per_tensor_quant_params *quant_params;
+    const int8_t *input;
+    const int8_t *kernel;
+    const int32_t *kernel_sum;
+    const int32_t *bias;
+    int8_t *output;
+    int32_t batches;
+    int32_t input_depth;
+    int32_t output_depth;
+    int32_t output_start;
+    int32_t output_count;
+} FullyConnectedArgs;
+
+static arm_cmsis_nn_status fully_connected_range(const FullyConnectedArgs *args)
+{
+    const cmsis_nn_fc_params *params = args->fc_params;
+    const cmsis_nn_per_tensor_quant_params *quant = args->quant_params;
+    for (int32_t batch = 0; batch < args->batches; ++batch)
+    {
+        const int8_t *input = args->input + batch * args->input_depth;
+        int8_t *output = args->output + batch * args->output_depth + args->output_start;
+        const arm_cmsis_nn_status result = arm_nn_vec_mat_mult_t_s8(
+            input,
+            args->kernel + args->output_start * args->input_depth,
+            args->kernel_sum ? args->kernel_sum + args->output_start : NULL,
+            args->bias ? args->bias + args->output_start : NULL,
+            output,
+            params->input_offset,
+            params->output_offset,
+            quant->multiplier,
+            quant->shift,
+            args->input_depth,
+            args->output_count,
+            params->activation.min,
+            params->activation.max,
+            1L,
+            params->filter_offset);
+        if (result != ARM_CMSIS_NN_SUCCESS)
+        {
+            return result;
+        }
+    }
+    return ARM_CMSIS_NN_SUCCESS;
+}
+
+static int32_t fully_connected_job(const void *args)
+{
+    return fully_connected_range((const FullyConnectedArgs *)args);
+}
+#endif
 
 /**
  *  @ingroup Public
@@ -71,6 +127,26 @@ arm_cmsis_nn_status arm_fully_connected_s8(const cmsis_nn_context *ctx,
 #endif
 
     const int32_t *kernel_sum = (const int32_t *)ctx->buf;
+
+#if ARM_NN_RP2040_WORKER && defined(TF_LITE_PICO_MULTICORE_FC) && TF_LITE_PICO_MULTICORE_FC
+    if (batch_cnt > 0 && output_dims->c > 1 &&
+        pico_tflmicro_parallel_work((uint64_t)batch_cnt * filter_dims->n * output_dims->c))
+    {
+        int32_t split = output_dims->c / 2;
+        if (output_dims->c >= 12) split = ((split + 1) / 3) * 3;
+        const FullyConnectedArgs main_args = {fc_params, quant_params, input, kernel, kernel_sum, bias, output,
+                                              batch_cnt, filter_dims->n, output_dims->c, 0, split};
+        FullyConnectedArgs worker_args = main_args;
+        worker_args.output_start = split;
+        worker_args.output_count = output_dims->c - split;
+        if (pico_tflmicro_worker_submit(fully_connected_job, &worker_args))
+        {
+            const int32_t main_result = fully_connected_range(&main_args);
+            const int32_t worker_result = pico_tflmicro_worker_wait();
+            return main_result == ARM_CMSIS_NN_SUCCESS ? worker_result : main_result;
+        }
+    }
+#endif
 
     while (batch_cnt)
     {

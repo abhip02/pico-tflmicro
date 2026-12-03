@@ -46,7 +46,7 @@ def read_pyomyo_dat(path):
     return np.fromfile(path, dtype="<u2").reshape(-1, CHANNELS)
 
 
-def read_manifest(path, mode="RAW"):
+def read_manifest(path, mode="RAW", labels=LABELS):
     """Attach labels, sessions and known trial boundaries to upstream files.
 
     A CSV is treated as one uninterrupted held gesture unless start_row and
@@ -69,7 +69,7 @@ def read_manifest(path, mode="RAW"):
                     raise ValueError("file, session_id and trial_id must be nonempty")
                 if row["mode"].strip() != mode:
                     raise ValueError(f"manifest mode {row['mode']!r} does not match {mode}")
-                label = LABELS.index(row["label"].strip())
+                label = labels.index(row["label"].strip())
                 key = (session, trial)
                 if key in used_keys:
                     raise ValueError(f"duplicate trial {key}")

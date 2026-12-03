@@ -14,15 +14,17 @@ from data import (CHANNELS, CSV_COLUMNS, FEATURE_COUNT, LABELS, PROFILES,
                   extract_features, get_profile, make_windows,
                   quantize_features, read_trials, split_trials)
 from pyomyo_input import read_manifest
+from repetition_data import read_repetitions, split_repetitions
+from decision import decide, make_policy
 
 
-def build_model(tf):
-    """1,157 trainable parameters; ReLUs fuse into the dense operations."""
+def build_model(tf, labels=LABELS):
+    """Small configurable classifier; ReLUs fuse into the dense operations."""
     model = tf.keras.Sequential([
         tf.keras.Input(shape=(FEATURE_COUNT,), name="emg_features"),
         tf.keras.layers.Dense(32, activation="relu"),
         tf.keras.layers.Dense(16, activation="relu"),
-        tf.keras.layers.Dense(len(LABELS), activation="softmax", name="commands"),
+        tf.keras.layers.Dense(len(labels), activation="softmax", name="commands"),
     ], name="emg_classifier")
     model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=0.001),
                   loss="sparse_categorical_crossentropy", metrics=["accuracy"])
@@ -45,15 +47,15 @@ def write_cpp_model(output_dir, model_bytes):
         "const unsigned int g_emg_model_data_len = sizeof(g_emg_model_data);\n")
 
 
-def evaluate_int8(tf, model_bytes, features):
+def evaluate_int8(tf, model_bytes, features, labels=LABELS):
     interpreter = tf.lite.Interpreter(model_content=model_bytes)
     interpreter.allocate_tensors()
     input_info, = interpreter.get_input_details()
     output_info, = interpreter.get_output_details()
     for info, expected_shape in ((input_info, [1, FEATURE_COUNT]),
-                                 (output_info, [1, len(LABELS)])):
+                                 (output_info, [1, len(labels)])):
         if info["dtype"] != np.int8 or info["shape"].tolist() != expected_shape:
-            raise ValueError("Export must have int8 [1,16] input and int8 [1,5] output")
+            raise ValueError(f"Export must have int8 [1,16] input and int8 [1,{len(labels)}] output")
     scale, zero_point = input_info["quantization"]
     quantized = quantize_features(features, scale, zero_point)
     scores = []
@@ -69,37 +71,92 @@ def evaluate_int8(tf, model_bytes, features):
     return np.stack(scores), quantization
 
 
-def classification_metrics(labels, predictions):
-    confusion = np.zeros((len(LABELS), len(LABELS)), dtype=np.int64)
+def classification_metrics(labels, predictions, names=LABELS):
+    confusion = np.zeros((len(names), len(names)), dtype=np.int64)
     np.add.at(confusion, (labels, predictions), 1)
     return {"accuracy": float(np.mean(labels == predictions)),
-            "confusion_matrix_actual_rows_predicted_columns": confusion.tolist()}
+            "confusion_matrix_actual_rows_predicted_columns": confusion.tolist(),
+            "per_class_recall": {name: float(confusion[i, i] / confusion[i].sum())
+                                 if confusion[i].sum() else None for i, name in enumerate(names)}}
+
+
+def repetition_metrics(targets, scores, groups, names):
+    grouped = {}
+    for index, (session, trial) in enumerate(groups):
+        key = (session, trial.rsplit("/segment_", 1)[0])
+        grouped.setdefault(key, []).append(index)
+    truth, predicted, details = [], [], []
+    for (_, trial), indices in grouped.items():
+        target = int(targets[indices[0]])
+        if np.any(targets[indices] != target):
+            raise ValueError("A grouped repetition has inconsistent labels")
+        prediction = int(scores[indices].astype(np.float64).mean(axis=0).argmax())
+        truth.append(target)
+        predicted.append(prediction)
+        details.append({"trial": trial, "actual": names[target], "predicted": names[prediction],
+                        "windows": len(indices)})
+    result = classification_metrics(np.asarray(truth), np.asarray(predicted), names)
+    result["aggregation"] = "mean_output_scores_over_complete_repetition"
+    result["repetitions"] = details
+    return result
+
+
+def write_action_header(output_dir, labels, policy):
+    states = policy["output_states"]
+    mapping = [states.index(name) for name in labels]
+    (output_dir / "emg_actions.h").write_text(
+        '#ifndef EMG_ACTIONS_H_\n#define EMG_ACTIONS_H_\n'
+        '#include "emg_preprocessing.h"\n#include "emg_labels.h"\n\n'
+        '// Provisional thresholds; see metadata.json for rest-validation status.\n'
+        f'constexpr float kEmgMinConfidence = {policy["min_confidence"]:.9e}f;\n'
+        f'constexpr float kEmgMinActivityRms = {policy["min_activity_rms"]:.9e}f;\n'
+        f'constexpr int kEmgActionCount = {len(states)};\n'
+        'constexpr const char* kEmgActionNames[] = {' + ', '.join(json.dumps(s) for s in states) + '};\n'
+        'constexpr int kEmgClassToAction[] = {' + ', '.join(map(str, mapping)) + '};\n'
+        'inline int EmgSelectAction(const int8_t* scores, float output_scale, int output_zero_point,\n'
+        '                           const float features[emg::kFeatureCount]) {\n'
+        '  const float activity = emg::ActivityRms(features, kEmgMode);\n'
+        '  if (!std::isfinite(activity) || activity < kEmgMinActivityRms ||\n'
+        '      !std::isfinite(output_scale) || output_scale <= 0.0f) return 0;\n'
+        '  int best = 0;\n'
+        '  for (int i = 1; i < kEmgClassCount; ++i) if (scores[i] > scores[best]) best = i;\n'
+        '  const float confidence = (scores[best] - output_zero_point) * output_scale;\n'
+        '  return confidence < kEmgMinConfidence ? 0 : kEmgClassToAction[best];\n'
+        '}\n#endif\n')
 
 
 def train(args):
+    if args.mode is None:
+        args.mode = "SIGNED_200HZ" if args.repetition_data else "RAW"
     profile = get_profile(args.mode)
-    trials = (read_manifest(args.pyomyo_manifest, args.mode) if args.pyomyo_manifest
-              else read_trials(args.data, args.mode))
-    parts = split_trials(trials, args.validation_session, args.test_session)
-    datasets, counts = {}, {}
+    audit = None
+    if args.repetition_data:
+        trials, labels, audit = read_repetitions(args.repetition_data, args.mode)
+        parts = split_repetitions(trials, args.validation_reps, args.test_reps)
+    else:
+        labels = LABELS
+        trials = (read_manifest(args.pyomyo_manifest, args.mode) if args.pyomyo_manifest
+                  else read_trials(args.data, args.mode))
+        parts = split_trials(trials, args.validation_session, args.test_session)
+    datasets, counts, groups = {}, {}, {}
     for name, part in parts.items():
-        windows, labels = make_windows(part, args.mode)
-        class_counts = np.bincount(labels, minlength=len(LABELS))
-        missing = [LABELS[i] for i, count in enumerate(class_counts) if count == 0]
+        windows, targets, groups[name] = make_windows(part, args.mode, with_groups=True)
+        class_counts = np.bincount(targets, minlength=len(labels))
+        missing = [labels[i] for i, count in enumerate(class_counts) if count == 0]
         if missing:
             raise ValueError(f"{name}: no complete windows for {missing}")
-        datasets[name] = (windows, extract_features(windows, args.mode), labels)
-        counts[name] = dict(zip(LABELS, class_counts.tolist()))
+        datasets[name] = (windows, extract_features(windows, args.mode), targets)
+        counts[name] = dict(zip(labels, class_counts.tolist()))
     # Validate the data before loading the larger training dependency.
     import tensorflow as tf
 
     tf.keras.utils.set_random_seed(args.seed)
-    model = build_model(tf)
+    model = build_model(tf, labels)
     _, train_x, train_y = datasets["train"]
     _, val_x, val_y = datasets["validation"]
     test_windows, test_x, test_y = datasets["test"]
-    class_counts = np.bincount(train_y, minlength=len(LABELS))
-    class_weight = {i: float(len(train_y) / (len(LABELS) * count))
+    class_counts = np.bincount(train_y, minlength=len(labels))
+    class_weight = {i: float(len(train_y) / (len(labels) * count))
                     for i, count in enumerate(class_counts)}
     model.summary()
     history = model.fit(
@@ -113,7 +170,7 @@ def train(args):
     calibration_indices = np.concatenate([
         rng.choice(np.flatnonzero(train_y == label),
                    size=min(100, int(class_counts[label])), replace=False)
-        for label in range(len(LABELS))
+        for label in range(len(labels))
     ])
 
     def representative_dataset():
@@ -127,19 +184,37 @@ def train(args):
     converter.inference_input_type = tf.int8
     converter.inference_output_type = tf.int8
     model_bytes = converter.convert()
-    scores, quantization = evaluate_int8(tf, model_bytes, test_x)
+    scores, quantization = evaluate_int8(tf, model_bytes, test_x, labels)
     float_predictions = model.predict(test_x, verbose=0).argmax(axis=1)
     int8_predictions = scores.argmax(axis=1)
     metrics = {
-        "float_test": classification_metrics(test_y, float_predictions),
-        "int8_test": classification_metrics(test_y, int8_predictions),
+        "float_test": classification_metrics(test_y, float_predictions, labels),
+        "int8_test": classification_metrics(test_y, int8_predictions, labels),
         "float_int8_agreement": float(np.mean(float_predictions == int8_predictions)),
+        "int8_repetition_test": repetition_metrics(test_y, scores, groups["test"], labels),
     }
+    policy = make_policy(train_x, train_y, labels, args.mode, args.min_confidence) if args.repetition_data else None
+    if policy:
+        probabilities = (scores.astype(np.float32) - quantization["output"]["zero_point"]) * quantization["output"]["scale"]
+        decisions, reasons, confidence, activity = decide(probabilities, test_x, labels, args.mode, policy)
+        actual = np.asarray(labels)[test_y]
+        states = policy["output_states"]
+        decision_metrics = classification_metrics(
+            np.asarray([states.index(label) for label in actual]),
+            np.asarray([states.index(label) for label in decisions]), states)
+        decision_metrics["false_action_rate_on_labeled_rest"] = (
+            float(np.mean(decisions[actual == "NO_ACTION"] != "NO_ACTION"))
+            if np.any(actual == "NO_ACTION") else None)
+        decision_metrics["active_windows_rejected_as_no_action"] = int(np.sum((decisions == "NO_ACTION") & (actual != "NO_ACTION")))
+        metrics["decision_test"] = decision_metrics
     synthetic = args.synthetic or any(t.session_id.startswith("synthetic_") for t in trials)
     metadata = {
         "dataset_kind": "synthetic_pipeline_check" if synthetic else "recorded_emg",
-        "labels": list(LABELS), "csv_columns": list(CSV_COLUMNS),
-        "emg_mode": f"pyomyo.emg_mode.{args.mode}", "sample_rate_hz": profile.sample_rate_hz,
+        "labels": list(labels), "csv_columns": list(CSV_COLUMNS),
+        "preprocessing_profile": args.mode,
+        "emg_mode": None if args.mode == "SIGNED_200HZ" else f"pyomyo.emg_mode.{args.mode}",
+        "acquisition_mode_confirmed": args.mode != "SIGNED_200HZ",
+        "sample_rate_hz": profile.sample_rate_hz,
         "window_samples": profile.window_samples, "stride_samples": profile.stride_samples,
         "sample_dtype": profile.dtype,
         "features": [f"mav_ch{i}" for i in range(CHANNELS)] +
@@ -150,8 +225,14 @@ def train(args):
         "sessions": {name: sorted({t.session_id for t in part})
                      for name, part in parts.items()},
         "window_counts": counts,
-        "source_format": "pyomyo_manifest" if args.pyomyo_manifest else "labeled_csv",
-        "sources": [str(args.pyomyo_manifest)] if args.pyomyo_manifest else [str(p) for p in args.data],
+        "source_format": "repetition_csv" if args.repetition_data else "pyomyo_manifest" if args.pyomyo_manifest else "labeled_csv",
+        "sources": [str(args.repetition_data)] if args.repetition_data else [str(args.pyomyo_manifest)] if args.pyomyo_manifest else [str(p) for p in args.data],
+        "split_strategy": "held_out_repetitions_same_recording_session" if args.repetition_data else "held_out_sessions",
+        "split_trials": {name: [t.trial_id for t in part] for name, part in parts.items()},
+        "decision_policy": policy,
+        "training_arguments": {key: str(value) if isinstance(value, Path) else
+                               [str(v) if isinstance(v, Path) else v for v in value] if isinstance(value, list) else value
+                               for key, value in vars(args).items()},
         "seed": args.seed, "epochs_run": len(history.history["loss"]),
         "tensorflow_version": tf.__version__, "model_bytes": len(model_bytes),
         "required_micro_ops": ["FullyConnected", "Softmax"], "metrics": metrics,
@@ -161,7 +242,7 @@ def train(args):
     (args.output / "emg_model_int8.tflite").write_bytes(model_bytes)
     write_cpp_model(args.output, model_bytes)
     # Compile this alongside emg_features.h to select exactly the trained mode.
-    cpp_mode = {"RAW": "kRaw", "FILTERED": "kFiltered", "PREPROCESSED": "kPreprocessed"}[args.mode]
+    cpp_mode = {"RAW": "kRaw", "FILTERED": "kFiltered", "PREPROCESSED": "kPreprocessed", "SIGNED_200HZ": "kSigned200Hz"}[args.mode]
     (args.output / "emg_preprocessing.h").write_text(
         '#ifndef EMG_PREPROCESSING_H_\n#define EMG_PREPROCESSING_H_\n'
         '#include "emg_features.h"\n\n'
@@ -170,15 +251,31 @@ def train(args):
         f'constexpr int kEmgWindowSamples = {profile.window_samples};\n'
         f'constexpr int kEmgStrideSamples = {profile.stride_samples};\n'
         '#endif\n')
+    (args.output / "emg_labels.h").write_text(
+        '#ifndef EMG_LABELS_H_\n#define EMG_LABELS_H_\n'
+        f'constexpr int kEmgClassCount = {len(labels)};\n'
+        'constexpr const char* kEmgLabels[] = {' + ', '.join(json.dumps(label) for label in labels) + '};\n'
+        '#endif\n')
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    if audit is not None:
+        (args.output / "dataset_report.json").write_text(json.dumps(audit, indent=2) + "\n")
+    if policy:
+        write_action_header(args.output, labels, policy)
+        with (args.output / "test_predictions.csv").open("w", newline="") as destination:
+            writer = csv.writer(destination)
+            writer.writerow(["trial", "actual", "model_prediction", "action", "reason", "confidence", "activity_rms"])
+            for i, (_, trial) in enumerate(groups["test"]):
+                writer.writerow([trial, labels[test_y[i]], labels[int8_predictions[i]], decisions[i], reasons[i],
+                                 float(confidence[i]), float(activity[i])])
 
     # Raw windows plus desktop int8 outputs exercise C++ preprocessing AND TFLM.
     with (args.output / "verification.csv").open("w", newline="") as destination:
         writer = csv.writer(destination)
         writer.writerow([f"sample{s}_ch{c}" for s in range(profile.window_samples)
-                         for c in range(CHANNELS)] + [f"score_{label}" for label in LABELS])
-        for label in range(len(LABELS)):
-            for index in np.flatnonzero(test_y == label)[:10]:
+                         for c in range(CHANNELS)] + [f"score_{label}" for label in labels])
+        for label in range(len(labels)):
+            available = np.flatnonzero(test_y == label)
+            for index in available[np.linspace(0, len(available) - 1, min(50, len(available)), dtype=int)]:
                 writer.writerow(test_windows[index].ravel().tolist() + scores[index].tolist())
     print(json.dumps(metrics, indent=2))
     print(f"Exported {len(model_bytes)} bytes to {args.output}")
@@ -192,18 +289,28 @@ def main():
     inputs.add_argument("--data", type=Path, nargs="+")
     inputs.add_argument("--pyomyo-manifest", type=Path,
                         help="Manifest describing pyomyo Channel_1..8 CSVs or vals*.dat slices")
-    parser.add_argument("--mode", choices=PROFILES, default="RAW",
+    inputs.add_argument("--repetition-data", type=Path,
+                        help="Directory of movement/rep/sample CSVs; optional labeled NO_ACTION recordings")
+    parser.add_argument("--mode", choices=PROFILES,
                         help="Recording mode; must match acquisition and deployment")
-    parser.add_argument("--validation-session", required=True)
-    parser.add_argument("--test-session", required=True)
+    parser.add_argument("--validation-session")
+    parser.add_argument("--test-session")
+    parser.add_argument("--validation-reps", type=int, nargs="+", default=list(range(16, 21)))
+    parser.add_argument("--test-reps", type=int, nargs="+", default=list(range(21, 26)))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--min-confidence", type=float, default=0.8,
+                        help="Provisional NO_ACTION rejection threshold for repetition recordings")
     parser.add_argument("--synthetic", action="store_true", help="Mark export as synthetic")
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1:
         parser.error("epochs and batch-size must be positive")
+    if not 0 <= args.min_confidence <= 1:
+        parser.error("min-confidence must be between 0 and 1")
+    if not args.repetition_data and (not args.validation_session or not args.test_session):
+        parser.error("validation-session and test-session are required unless using repetition-data")
     try:
         train(args)
     except (ValueError, OSError) as error:

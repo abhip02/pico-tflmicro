@@ -12,7 +12,138 @@ This version has scripts to upstream changes from the Google codebase. It also
 takes advantage of the RP2040's dual cores for increased speed on some 
 operations.
 
-## Getting Started
+## Run hello_world on your laptop
+
+The host build runs the bundled int8 sine model through TensorFlow Lite Micro
+and prints CSV columns `x,predicted_sin_x,sin_x` for one cycle (120 samples).
+It also runs the float and int8 model tests. This runs inference on your CPU;
+it does not emulate the robot's motors, sensors, or LED. No Pico SDK, ARM cross
+compiler, Python TensorFlow installation, or attached robot is needed.
+
+With CMake 3.20+ and a C/C++ compiler installed, run from this repository:
+
+```bash
+./scripts/run-hello-world.sh
+```
+
+Builds go into `build/host-<OS>-<architecture>` so macOS and Linux containers
+can share this checkout without mixing compiler caches. On Apple Silicon,
+rerun just the already-built demo with:
+
+```bash
+./build/host-Darwin-arm64/hello_world
+```
+
+### Dev container
+
+With Docker running, open this folder in VS Code and select **Dev Containers:
+Reopen in Container**. The configuration in `.devcontainer/` installs the C++
+build tools and Pico SDK, builds the host example, runs its tests, and prints
+the predictions automatically. Run `./scripts/run-hello-world.sh` inside the
+container to repeat.
+
+The same container can be used from a terminal without VS Code:
+
+```bash
+./scripts/run-hello-world-container.sh
+```
+
+### Manual host build
+
+```bash
+cmake -S . -B build/host -DTFLM_BUILD_HOST=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/host --target hello_world hello_world_test --parallel 4
+ctest --test-dir build/host --output-on-failure
+./build/host/hello_world
+```
+
+## Build for a Pico or Pololu robot
+
+To build firmware for the Pololu 3pi+ 2040 from your Mac using the container:
+
+```bash
+./scripts/build-robot-container.sh
+```
+
+Inside the dev container, use `./scripts/build-robot.sh` directly. The container
+includes the ARM compiler, its C/C++ libraries, and Pico SDK 2.2.0. Both scripts
+produce **`build/firmware/hello_world.uf2`**, ready to drag onto `RPI-RP2` from
+Finder. Building does not flash the robot.
+
+For a native firmware build, install an ARM cross compiler with newlib and set
+`PICO_SDK_PATH` to an SDK checkout with its TinyUSB submodule initialized. The
+firmware build remains the default (`TFLM_BUILD_HOST=OFF`). Use the SDK's Pololu
+board definition to select the RP2040 and the robot's flash configuration:
+
+```bash
+export PICO_SDK_PATH=/path/to/pico-sdk
+cmake -S . -B build/pico -DPICO_BOARD=pololu_3pi_2040_robot
+cmake --build build/pico --target hello_world --parallel 4
+```
+
+The manual build produces `build/pico/examples/hello_world/hello_world.uf2`.
+On the Pololu robot, hold button B while pressing and releasing RESET, then
+release B. Copy the UF2 to the `RPI-RP2` drive. The yellow GP25 LED will smoothly
+brighten and dim over approximately six seconds per cycle: 120 fresh model
+predictions, with a 50 ms pause after each. The output handler accounts for the
+Pololu LED being active-low.
+See the [Pololu user interface guide](https://www.pololu.com/docs/0J86/6.2).
+
+To see direct evidence of inference, connect a serial terminal on your Mac:
+
+```bash
+ls /dev/cu.usbmodem*
+screen /dev/cu.usbmodemXXXX 115200
+```
+
+Use the device name printed by `ls`. Twice per second, the robot reports an
+increasing inference counter, cycle number, input `x`, model prediction, and
+LED brightness. Exit `screen` with Ctrl-A, then K, then Y. The model was trained
+beforehand; the robot runs inference using its embedded weights.
+
+### What the container is for
+
+The container packages the ARM cross compiler, Pico SDK (startup code, USB,
+timers, and PWM), and UF2 conversion tools. It is convenient for rebuilding
+robot firmware without installing those tools on macOS. You can also install
+them natively and build without Docker.
+
+The laptop executable uses the Mac's own C++ compiler and needs no Pico SDK
+or container. Flashing is a file copy in Finder. After flashing, the RP2040
+runs the embedded TensorFlow Lite Micro model independently of your laptop
+or Docker; USB is only needed for power or console output.
+
+## Prepare an EMG command classifier
+
+The [starter EMG example](examples/emg_classifier/README.md) provides a small
+five-command classifier, a CSV recording format, session-separated training,
+int8 TFLite/C++ export, and a host checker using this repository's TFLite Micro
+runtime. Synthetic data can exercise the pipeline while real Myo recordings
+are being collected. The existing hello_world firmware remains available.
+
+## Stream live Myo data to the robot
+
+For the working SparkFun nRF52840 ASCII stream at 230400 baud, use
+**`build/firmware/emg_stream_ascii.uf2`** and the
+[live inference/logger guide](examples/emg_stream/LIVE_INFERENCE.md).
+
+The [live EMG receiver](examples/emg_stream/README.md) provides ASCII UART,
+binary UART and USB-replay firmware for the Pololu 3pi+ 2040, a frozen copy of the recorded
+RAW model, continuous input buffering, 50 ms classification updates, packet-loss
+recovery, and USB diagnostics. It keeps the motors off while the data link is
+being validated. The guide includes an ESP32 sender adapter, the shared packet
+format, wiring, and replay tools that work before Bluetooth is available.
+
+```bash
+./scripts/test-emg-stream.sh
+./scripts/build-emg-robot-container.sh
+```
+
+These produce `build/firmware/emg_stream_ascii.uf2` (partner ASCII UART input),
+`build/firmware/emg_stream.uf2` (binary UART input) and
+`build/firmware/emg_stream_usb.uf2` (USB bench-test input).
+
+## Original Pico setup
 
 First you'll need to follow the Pico setup instructions to initialize the
 development environment on your machine. Once that is done, make sure that the

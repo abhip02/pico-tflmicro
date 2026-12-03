@@ -23,7 +23,7 @@ bool HasShape(const TfLiteTensor* tensor, int width) {
 
 int main(int argc, char** argv) {
   if (argc != 3 && argc != 4) {
-    std::fprintf(stderr, "Usage: %s emg_model_int8.tflite verification.csv [RAW|FILTERED|PREPROCESSED]\n", argv[0]);
+    std::fprintf(stderr, "Usage: %s emg_model_int8.tflite verification.csv [RAW|FILTERED|PREPROCESSED|SIGNED_200HZ]\n", argv[0]);
     return 1;
   }
   const std::string mode_name = argc == 4 ? argv[3] : "RAW";
@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
   if (mode_name == "RAW") mode = emg::Mode::kRaw;
   else if (mode_name == "FILTERED") mode = emg::Mode::kFiltered;
   else if (mode_name == "PREPROCESSED") mode = emg::Mode::kPreprocessed;
+  else if (mode_name == "SIGNED_200HZ") mode = emg::Mode::kSigned200Hz;
   else {
     std::fprintf(stderr, "Unknown recording mode: %s\n", argv[3]);
     return 1;
@@ -53,10 +54,13 @@ int main(int argc, char** argv) {
   if (interpreter.AllocateTensors() != kTfLiteOk) return 1;
   if (interpreter.inputs_size() != 1 || interpreter.outputs_size() != 1 ||
       !HasShape(interpreter.input(0), emg::kFeatureCount) ||
-      !HasShape(interpreter.output(0), emg::kClassCount)) {
-    std::fprintf(stderr, "Expected int8 [1,16] input and int8 [1,5] output\n");
+      interpreter.output(0)->dims->size != 2 ||
+      !HasShape(interpreter.output(0), interpreter.output(0)->dims->data[1]) ||
+      interpreter.output(0)->dims->data[1] < 2) {
+    std::fprintf(stderr, "Expected int8 [1,16] input and int8 [1,N] output, N >= 2\n");
     return 1;
   }
+  const int class_count = interpreter.output(0)->dims->data[1];
 
   std::ifstream vectors(argv[2]);
   std::string line;
@@ -77,13 +81,13 @@ int main(int argc, char** argv) {
       values.push_back(value);
     }
     const int kRawCount = emg::WindowSamples(mode) * emg::kChannels;
-    if (values.size() != kRawCount + emg::kClassCount) {
+    if (values.size() != kRawCount + class_count) {
       std::fprintf(stderr, "Wrong number of columns in verification row %d\n", rows + 1);
       return 1;
     }
     // int32 holds both signed samples and PREPROCESSED uint16 without narrowing.
     int32_t samples[emg::kWindowSamples][emg::kChannels];
-    for (int i = 0; i < kRawCount + emg::kClassCount; ++i) {
+    for (int i = 0; i < kRawCount + class_count; ++i) {
       const bool unsigned_sample = mode == emg::Mode::kPreprocessed && i < kRawCount;
       if (values[i] < (unsigned_sample ? 0 : -128) || values[i] > (unsigned_sample ? 65535 : 127)) {
         std::fprintf(stderr, "Out-of-range value in verification row %d\n", rows + 1);
@@ -97,7 +101,7 @@ int main(int argc, char** argv) {
     if (!emg::QuantizeFeatures(features, input->params.scale,
                                input->params.zero_point, input->data.int8)) return 1;
     if (interpreter.Invoke() != kTfLiteOk) return 1;
-    for (int i = 0; i < emg::kClassCount; ++i) {
+    for (int i = 0; i < class_count; ++i) {
       const int difference = std::abs(
           static_cast<int>(interpreter.output(0)->data.int8[i]) - values[kRawCount + i]);
       max_error = std::max(max_error, difference);

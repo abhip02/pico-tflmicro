@@ -32,6 +32,8 @@ PROFILES = {
     "RAW": EmgProfile("RAW", 200, 40, 10, -128, 127, "int8"),
     "FILTERED": EmgProfile("FILTERED", 200, 40, 10, -128, 127, "int8"),
     "PREPROCESSED": EmgProfile("PREPROCESSED", 50, 10, 2, 0, 65535, "uint16"),
+    # Signed 200 Hz recordings whose RAW vs FILTERED setting was not retained.
+    "SIGNED_200HZ": EmgProfile("SIGNED_200HZ", 200, 40, 10, -128, 127, "int8"),
 }
 
 
@@ -65,9 +67,10 @@ class Trial:
     indices: np.ndarray
     samples: np.ndarray
     mode: str = "RAW"
+    rep: int | None = None
 
 
-def read_trials(paths, mode="RAW"):
+def read_trials(paths, mode="RAW", labels=LABELS):
     """Read ordered samples; a trial contains one held gesture and EMG mode."""
     profile = get_profile(mode)
     groups = {}
@@ -83,7 +86,7 @@ def read_trials(paths, mode="RAW"):
                     trial = row["trial_id"].strip()
                     if not session or not trial:
                         raise ValueError("session_id and trial_id must be nonempty")
-                    label = LABELS.index(row["label"].strip())
+                    label = labels.index(row["label"].strip())
                     if "mode" in row and row["mode"] != mode:
                         raise ValueError(f"row mode {row['mode']!r} does not match {mode}")
                     index = int(row["sample_index"])
@@ -104,7 +107,7 @@ def read_trials(paths, mode="RAW"):
                         indices.append(index)
                         samples.append(values)
                 except (ValueError, TypeError, AttributeError) as error:
-                    raise ValueError(f"{path}:{line}: {error}; labels are {LABELS}") from error
+                    raise ValueError(f"{path}:{line}: {error}; labels are {labels}") from error
     if not groups:
         raise ValueError("No EMG samples found")
     return [
@@ -132,10 +135,10 @@ def split_trials(trials, validation_session, test_session):
     return parts
 
 
-def make_windows(trials, mode="RAW"):
+def make_windows(trials, mode="RAW", with_groups=False):
     """Never cross trial boundaries or gaps in sample_index."""
     profile = get_profile(mode)
-    windows, labels = [], []
+    windows, labels, groups = [], [], []
     for trial in trials:
         if trial.mode != mode:
             raise ValueError(f"Cannot mix {trial.mode} recordings with a {mode} model")
@@ -144,10 +147,12 @@ def make_windows(trials, mode="RAW"):
             for start in range(0, len(segment) - profile.window_samples + 1, profile.stride_samples):
                 windows.append(segment[start:start + profile.window_samples])
                 labels.append(trial.label)
+                groups.append((trial.session_id, trial.trial_id))
     if not windows:
         raise ValueError(f"No complete windows: need {profile.window_samples} consecutive "
                          "samples per held gesture")
-    return np.stack(windows), np.asarray(labels, dtype=np.int64)
+    result = (np.stack(windows), np.asarray(labels, dtype=np.int64))
+    return result + (groups,) if with_groups else result
 
 
 def extract_features(windows, mode="RAW"):

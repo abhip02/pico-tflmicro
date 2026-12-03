@@ -687,6 +687,7 @@ target_sources(pico-tflmicro
 
 if(TFLM_BUILD_HOST)
   include(cmake/host.cmake)
+  add_subdirectory("examples/emg_stream")
   return()
 endif()
 
@@ -729,6 +730,7 @@ target_link_libraries(
 
 add_subdirectory("examples/hello_world")
 add_subdirectory("examples/person_detection")
+add_subdirectory("examples/emg_stream")
 
 add_subdirectory("tests/arena_allocator_non_persistent_arena_buffer_allocator_test")
 add_subdirectory("tests/arena_allocator_persistent_arena_buffer_allocator_test")

@@ -11,7 +11,7 @@ constexpr int kStrideSamples = 10;
 constexpr int kFeatureCount = 16;
 constexpr int kClassCount = 5;
 enum class Command { kStop = 0, kForward, kReverse, kLeft, kRight };
-enum class Mode { kRaw, kFiltered, kPreprocessed };
+enum class Mode { kRaw, kFiltered, kPreprocessed, kSigned200Hz };
 
 inline int WindowSamples(Mode mode) {
   return mode == Mode::kPreprocessed ? 10 : 40;
@@ -42,6 +42,17 @@ inline void ExtractFeatures(const Sample samples[][kChannels],
       features[kChannels + channel] = static_cast<float>(rms / 128.0);
     }
   }
+}
+
+inline float ActivityRms(const float features[kFeatureCount], Mode mode) {
+  double sum = 0;
+  for (int i = kChannels; i < kFeatureCount; ++i) {
+    const double rms = mode == Mode::kPreprocessed
+                           ? std::expm1(features[i] * std::log(65536.0))
+                           : features[i] * 128.0;
+    sum += rms * rms;
+  }
+  return static_cast<float>(std::sqrt(sum / kChannels));
 }
 
 // Read scale/zero_point from interpreter.input(0)->params. Raw Myo int8

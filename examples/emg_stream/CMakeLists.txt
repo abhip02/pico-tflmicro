@@ -1,0 +1,52 @@
+set(emg_model_dir "${CMAKE_CURRENT_LIST_DIR}/model")
+add_library(emg_stream_classifier STATIC classifier.cpp "${emg_model_dir}/emg_model_data.cpp")
+target_include_directories(emg_stream_classifier PUBLIC
+  "${CMAKE_CURRENT_LIST_DIR}" "${emg_model_dir}" "${CMAKE_CURRENT_LIST_DIR}/../emg_classifier")
+target_link_libraries(emg_stream_classifier PUBLIC pico-tflmicro)
+
+if(TFLM_BUILD_HOST)
+  add_executable(emg_stream_replay host_replay.cpp)
+  target_link_libraries(emg_stream_replay PRIVATE emg_stream_classifier)
+  add_executable(emg_stream_test test_stream.cpp)
+  target_include_directories(emg_stream_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
+  add_test(NAME emg_stream_transport COMMAND emg_stream_test)
+  add_executable(emg_ascii_test test_ascii_emg.cpp)
+  add_test(NAME emg_ascii_input COMMAND emg_ascii_test)
+  add_executable(emg_ascii_stream_test test_ascii_stream.cpp)
+  add_test(NAME emg_ascii_windows COMMAND emg_ascii_stream_test)
+  add_executable(emg_stream_model_test test_model.cpp)
+  target_link_libraries(emg_stream_model_test PRIVATE emg_stream_classifier)
+  add_test(NAME emg_stream_model COMMAND emg_stream_model_test "${emg_model_dir}/verification.csv")
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME emg_stream_python_interop COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/test_replay.py" "$<TARGET_FILE:emg_stream_replay>")
+  add_test(NAME emg_ascii_model_interop COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/test_ascii_replay.py" "$<TARGET_FILE:emg_stream_replay>")
+  add_test(NAME emg_stream_logger COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/test_monitor_inference.py")
+else()
+  if(NOT PICO_BOARD STREQUAL "pololu_3pi_2040_robot")
+    message(STATUS "Skipping emg_stream firmware: requires PICO_BOARD=pololu_3pi_2040_robot")
+    return()
+  endif()
+  foreach(target emg_stream emg_stream_usb emg_stream_ascii)
+    add_executable(${target} main.cpp)
+    target_link_libraries(${target} PRIVATE emg_stream_classifier hardware_uart hardware_irq pico_stdlib)
+    target_compile_definitions(${target} PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=1000
+      PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0)
+    pico_enable_stdio_usb(${target} 1)
+    pico_enable_stdio_uart(${target} 0)
+    pico_add_extra_outputs(${target})
+  endforeach()
+  target_compile_definitions(emg_stream_usb PRIVATE EMG_INPUT_USB=1)
+  target_compile_definitions(emg_stream_ascii PRIVATE EMG_INPUT_ASCII=1)
+
+  # Passive monitor for third-party senders; no model or framing required.
+  add_executable(uart_monitor uart_monitor.cpp)
+  target_link_libraries(uart_monitor PRIVATE pico_stdlib hardware_uart hardware_irq)
+  target_compile_definitions(uart_monitor PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=1000
+    PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0)
+  pico_enable_stdio_usb(uart_monitor 1)
+  pico_enable_stdio_uart(uart_monitor 0)
+  pico_add_extra_outputs(uart_monitor)
+endif()

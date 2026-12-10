@@ -1,0 +1,82 @@
+/* SPDX-License-Identifier: Apache-2.0
+ *
+ * EmgCalibClassifier.lf — Minimalist Lingua Franca reactor (Pololu 3pi+ 2040).
+ * Forced Button-A step-by-step calibration (3.0 s per motion, D16 + <15 ms LDA).
+ */
+
+target C {
+  platform: {
+    name: "rp2040",
+    board: "pololu_3pi_2040_robot"
+  },
+  single-threaded: true
+}
+
+preamble {=
+  #include <stdint.h>
+  #include <stdbool.h>
+  #include <string.h>
+  #include "emg_classifier.h"
+  #ifndef EMG_USE_7CLASS
+  #include "emg_robot5_model_data.h"
+  #define EMG_MODEL_SPEC() emg_robot5_model_spec()
+  #else
+  #include "emg_full7_model_data.h"
+  #define EMG_MODEL_SPEC() emg_full7_model_spec()
+  #endif
+
+  typedef struct { int8_t ch[8]; } emg_sample_t;
+=}
+
+reactor EmgCalibClassifier {
+  input emg_sample: emg_sample_t  // 200 Hz raw int8[8] from Myo UART
+  input button_a: bool            // Pololu Button A press
+
+  output command: uint8_t         // 0=STOP, 1=FWD, 2=REV, 3=LEFT, 4=RIGHT (0 while calibrating)
+  output beep: uint8_t            // 0=none, 1=start, 2=motion done, 3=ready
+  output oled_line1: string
+  output oled_line2: string
+
+  state ui1: char[22]
+  state ui2: char[22]
+
+  reaction(startup) -> command, oled_line1, oled_line2 {=
+    EmgModelSpec spec = EMG_MODEL_SPEC();
+    EmgOutput ui;
+    if (!emg_init(&spec, &ui)) {
+      lf_set(command, 0);
+      lf_set(oled_line1, "EMG INIT ERR");
+      lf_set(oled_line2, "");
+      return;
+    }
+    memcpy(self->ui1, ui.oled_line1, sizeof(self->ui1));
+    memcpy(self->ui2, ui.oled_line2, sizeof(self->ui2));
+    lf_set(command, 0);
+    lf_set(oled_line1, self->ui1);
+    lf_set(oled_line2, self->ui2);
+  =}
+
+  reaction(button_a) -> command, beep, oled_line1, oled_line2 {=
+    if (!button_a->value) return;
+    EmgOutput out;
+    emg_on_button_a(&out);
+    memcpy(self->ui1, out.oled_line1, sizeof(self->ui1));
+    memcpy(self->ui2, out.oled_line2, sizeof(self->ui2));
+    lf_set(command, out.command);
+    if (out.beep != EMG_BEEP_NONE) lf_set(beep, (uint8_t)out.beep);
+    lf_set(oled_line1, self->ui1);
+    lf_set(oled_line2, self->ui2);
+  =}
+
+  reaction(emg_sample) -> command, beep, oled_line1, oled_line2 {=
+    EmgOutput out;
+    if (emg_on_sample(emg_sample->value.ch, &out)) {
+      memcpy(self->ui1, out.oled_line1, sizeof(self->ui1));
+      memcpy(self->ui2, out.oled_line2, sizeof(self->ui2));
+      lf_set(command, out.command);
+      if (out.beep != EMG_BEEP_NONE) lf_set(beep, (uint8_t)out.beep);
+      lf_set(oled_line1, self->ui1);
+      lf_set(oled_line2, self->ui2);
+    }
+  =}
+}

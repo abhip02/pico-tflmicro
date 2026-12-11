@@ -1,0 +1,14 @@
+{
+  "source_branch": "origin/new-model",
+  "source_commit": "d517d32b7817b7797317fcff3c6efd2c9ddac52d",
+  "active_model": "robot5",
+  "class_count": 5,
+  "files": {
+    "emg_runtime/models/emg_full7_backbone_int8.tflite": "37276493b758c885ff21d638307b21ff818f31bf62dc9b4fb5e6ff3ea2a433f9",
+    "emg_runtime/models/emg_full7_model_data.cpp": "2ebe44fd1e00256d558ea365a6e5a97fdbc966f109813c80295862c193852252",
+    "emg_runtime/models/emg_full7_model_data.h": "2381b0b86bd4288c22774464207a72733d67733f31483c7a9435022b31504f5c",
+    "emg_runtime/models/emg_robot5_backbone_int8.tflite": "31b4d931795718ccbed8bc6f3a7e10cdabaf61580382876239a5e3f51f6b478e",
+    "emg_runtime/models/emg_robot5_model_data.cpp": "ac6c48099db30c3bb72b1e849ae3f3784f6719378d2cdb3cd1ae194430d05317",
+    "emg_runtime/models/emg_robot5_model_data.h": "8015f74334e120e1642a82747b8d26052b7497b96a060ef3f689d17790eeabb9"
+  }
+}

@@ -7,7 +7,8 @@ namespace emg_stream {
 // Partner's format: optional uint32 counter, eight int8 channels, whitespace.
 // No source timestamp or checksum exists in this transport. Arrival times and
 // counters detect some loss; they cannot verify the upstream BLE connection.
-class AsciiStream {
+template <int Window = kWindow, int Stride = kStride>
+class AsciiWindowStream {
  public:
   void Reset() {
     parser_.Reset(); windows_.Reset(); tracking_ = have_byte_ = false;
@@ -41,19 +42,20 @@ class AsciiStream {
     parser_.Reset(); tracking_ = have_byte_ = false; return true;
   }
   bool Fresh(uint32_t now_us) const { return windows_.Fresh(now_us); }
-  bool TakeWindow(int8_t out[kWindow][8]) { return windows_.TakeWindow(out); }
+  bool TakeWindow(int8_t (&out)[Window][8]) { return windows_.TakeWindow(out); }
   uint32_t generation() const { return windows_.generation(); }
   uint32_t last_sequence() const { return windows_.last_sequence(); }
   int buffered_samples() const { return windows_.buffered_samples(); }
-  const Stream::Counters& stats() const { return windows_.counters; }
+  const auto& stats() const { return windows_.counters; }
   const char* counter_source() const {
     return tracking_ ? (had_counter_ ? "sender" : "local") : "unknown";
   }
  private:
   AsciiEmgParser parser_;
-  Stream windows_;
+  WindowStream<Window, Stride> windows_;
   bool tracking_ = false, had_counter_ = false, have_byte_ = false;
   uint32_t last_counter_ = 0, local_sequence_ = 0, last_byte_us_ = 0;
 };
+using AsciiStream = AsciiWindowStream<>;
 }  // namespace emg_stream
 #endif

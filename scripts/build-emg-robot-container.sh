@@ -10,7 +10,7 @@ docker run --rm \
     tar --exclude=./build --exclude=./.git -cf - . | tar -xf - -C /tmp/pico-tflmicro
     /tmp/pico-tflmicro/scripts/build-emg-robot.sh
     mkdir -p build/firmware
-    for target in emg_stream emg_stream_usb emg_stream_ascii; do
+    for target in emg_stream emg_stream_usb emg_stream_ascii emg_stream_ascii_deep emg_stream_ascii_temporal emg_stream_ascii_temporal_augmented emg_drive_ascii emg_drive_ascii_deep emg_robot5_ascii emg_robot5_drive_ascii emg_robot5_calibrate_ascii; do
       cp /tmp/pico-tflmicro/build/firmware/$target.uf2 build/firmware/
       cp /tmp/pico-tflmicro/build/firmware/$target.elf build/firmware/
     done

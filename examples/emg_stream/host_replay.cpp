@@ -9,7 +9,7 @@ int Replay(std::istream& input, uint32_t byte_us) {
   InputStream stream;
   uint32_t generation = 0, now = 0, predictions = 0;
   char byte;
-  int8_t window[40][8];
+  int8_t window[kEmgWindowSamples][8];
   std::printf("last_sample,label,confidence,activity,action,stable_action");
   for (int i = 0; i < kEmgClassCount; ++i) std::printf(",score_%s", kEmgLabels[i]);
   std::puts("");
@@ -45,5 +45,6 @@ int main(int argc, char** argv) {
     if (!file) { std::perror(path); return 1; }
   }
   if (!classifier.Init()) return 1;
-  return ascii ? Replay<emg_stream::AsciiStream>(*input, 44) : Replay<emg_stream::Stream>(*input, 87);
+  return ascii ? Replay<emg_stream::AsciiWindowStream<kEmgWindowSamples, kEmgStrideSamples>>(*input, 44)
+               : Replay<emg_stream::WindowStream<kEmgWindowSamples, kEmgStrideSamples>>(*input, 87);
 }

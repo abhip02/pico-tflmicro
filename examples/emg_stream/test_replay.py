@@ -17,9 +17,10 @@ class InteropTest(unittest.TestCase):
         return list(csv.DictReader(result.stdout.decode().splitlines()))
 
     def test_python_packets_match_desktop_reference_scores(self):
-        labels = ["FIST", "WRIST_EXTENSION", "WRIST_FLEXION"]
         with (ROOT / "model/verification.csv").open() as source:
-            reader = csv.reader(source); next(reader)
+            reader = csv.reader(source)
+            header = next(reader)
+            labels = [field.removeprefix("score_") for field in header[320:]]
             rows = [[int(v) for v in row] for row in reader]
         runs = [[row[i:i + 8] for i in range(0, 320, 8)] for row in rows]
         encoded = b"".join(packet for packet, _ in replay.packets(runs, first_stream_id=123))
@@ -27,7 +28,7 @@ class InteropTest(unittest.TestCase):
         self.assertEqual(len(predictions), len(rows))
         for row, prediction in zip(rows, predictions):
             scores = row[320:]
-            self.assertEqual(prediction["label"], labels[max(range(3), key=scores.__getitem__)])
+            self.assertEqual(prediction["label"], labels[max(range(len(scores)), key=scores.__getitem__)])
             self.assertAlmostEqual(float(prediction["confidence"]), (max(scores) + 128) / 256, delta=2 / 256 + 0.0001)
 
     def test_csv_boundaries_and_cadence(self):

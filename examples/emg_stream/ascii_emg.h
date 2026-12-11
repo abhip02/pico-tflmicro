@@ -15,6 +15,11 @@ class AsciiEmgParser {
   Event Push(uint8_t byte, int8_t sample[8]) {
     if (byte == ' ' || byte == '\r' || byte == '\n' || byte == '\t') {
       if (!size_ && !overflow_) return Event::kNone;
+      // The receiver interleaves A,counter,x,y,z accelerometer records.
+      if (!overflow_ && size_ >= 2 && frame_[0] == 'A' && frame_[1] == ',') {
+        size_ = 0;
+        return Event::kNone;
+      }
       const bool valid = !overflow_ && Decode(sample);
       size_ = 0; overflow_ = false;
       return valid ? Event::kSample : Event::kInvalid;

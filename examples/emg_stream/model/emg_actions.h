@@ -3,12 +3,12 @@
 #include "emg_preprocessing.h"
 #include "emg_labels.h"
 
-// Provisional thresholds; see metadata.json for rest-validation status.
+// Map model classes to actions, with NO_ACTION as the fallback.
 constexpr float kEmgMinConfidence = 8.000000000e-01f;
 constexpr float kEmgMinActivityRms = 5.003498687e+00f;
 constexpr int kEmgActionCount = 4;
 constexpr const char* kEmgActionNames[] = {"NO_ACTION", "FIST", "WRIST_EXTENSION", "WRIST_FLEXION"};
-constexpr int kEmgClassToAction[] = {1, 2, 3};
+constexpr int kEmgClassToAction[] = {1, 2, 3, 0};
 inline int EmgSelectAction(const int8_t* scores, float output_scale, int output_zero_point,
                            const float features[emg::kFeatureCount]) {
   const float activity = emg::ActivityRms(features, kEmgMode);

@@ -21,8 +21,8 @@ inline int WindowSamples(Mode mode) {
 // PREPROCESSED. Feature order and normalization MUST match data.py.
 template <typename Sample>
 inline void ExtractFeatures(const Sample samples[][kChannels],
-                            float features[kFeatureCount], Mode mode = Mode::kRaw) {
-  const int window_samples = WindowSamples(mode);
+                            float features[kFeatureCount], Mode mode,
+                            int window_samples) {
   for (int channel = 0; channel < kChannels; ++channel) {
     double sum_absolute = 0;
     double sum_squares = 0;
@@ -44,6 +44,12 @@ inline void ExtractFeatures(const Sample samples[][kChannels],
   }
 }
 
+template <typename Sample>
+inline void ExtractFeatures(const Sample samples[][kChannels],
+                            float features[kFeatureCount], Mode mode = Mode::kRaw) {
+  ExtractFeatures(samples, features, mode, WindowSamples(mode));
+}
+
 inline float ActivityRms(const float features[kFeatureCount], Mode mode) {
   double sum = 0;
   for (int i = kChannels; i < kFeatureCount; ++i) {
@@ -58,9 +64,10 @@ inline float ActivityRms(const float features[kFeatureCount], Mode mode) {
 // Read scale/zero_point from interpreter.input(0)->params. Raw Myo int8
 // samples are not the model's quantized feature inputs.
 inline bool QuantizeFeatures(const float features[kFeatureCount], float scale,
-                             int zero_point, int8_t result[kFeatureCount]) {
+                             int zero_point, int8_t result[kFeatureCount],
+                             int feature_count = kFeatureCount) {
   if (!std::isfinite(scale) || scale <= 0.0f) return false;
-  for (int i = 0; i < kFeatureCount; ++i) {
+  for (int i = 0; i < feature_count; ++i) {
     if (!std::isfinite(features[i])) return false;
     const float value = std::floor(features[i] / scale + 0.5f) + zero_point;
     result[i] = static_cast<int8_t>(value < -128 ? -128 : value > 127 ? 127 : value);

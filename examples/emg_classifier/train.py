@@ -10,6 +10,8 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
 import numpy as np
 
+from augmentation import CHANNEL_GAIN, NOISE_STD, TRIAL_GAIN, augment_raw_trials
+
 from data import (CHANNELS, CSV_COLUMNS, FEATURE_COUNT, LABELS, PROFILES,
                   extract_features, get_profile, make_windows,
                   quantize_features, read_trials, split_trials)
@@ -18,17 +20,33 @@ from repetition_data import read_repetitions, split_repetitions
 from decision import decide, make_policy
 
 
-def build_model(tf, labels=LABELS):
+def build_model(tf, labels=LABELS, extra_dense_units=0, input_features=FEATURE_COUNT):
     """Small configurable classifier; ReLUs fuse into the dense operations."""
+    hidden_units = [32, 16]
+    if extra_dense_units:
+        hidden_units.append(extra_dense_units)
     model = tf.keras.Sequential([
-        tf.keras.Input(shape=(FEATURE_COUNT,), name="emg_features"),
-        tf.keras.layers.Dense(32, activation="relu"),
-        tf.keras.layers.Dense(16, activation="relu"),
+        tf.keras.Input(shape=(input_features,), name="emg_features"),
+        *(tf.keras.layers.Dense(units, activation="relu") for units in hidden_units),
         tf.keras.layers.Dense(len(labels), activation="softmax", name="commands"),
     ], name="emg_classifier")
     model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=0.001),
                   loss="sparse_categorical_crossentropy", metrics=["accuracy"])
     return model
+
+
+def validate_initial_model(path, labels, mode, window_samples, temporal_bins):
+    """Do not attach weights to different label meanings or preprocessing."""
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f'Initial Keras model not found: {path}')
+    metadata = json.loads(path.with_name('metadata.json').read_text())
+    if metadata.get('labels') != list(labels):
+        raise ValueError('Initial model labels/order do not match the calibration classes')
+    if (metadata.get('preprocessing_profile') != mode or
+            metadata.get('window_samples') != window_samples or
+            metadata.get('temporal_bins', 0) != temporal_bins):
+        raise ValueError('Initial model preprocessing does not match the selected architecture')
 
 
 def write_cpp_model(output_dir, model_bytes):
@@ -52,10 +70,10 @@ def evaluate_int8(tf, model_bytes, features, labels=LABELS):
     interpreter.allocate_tensors()
     input_info, = interpreter.get_input_details()
     output_info, = interpreter.get_output_details()
-    for info, expected_shape in ((input_info, [1, FEATURE_COUNT]),
+    for info, expected_shape in ((input_info, [1, features.shape[-1]]),
                                  (output_info, [1, len(labels)])):
         if info["dtype"] != np.int8 or info["shape"].tolist() != expected_shape:
-            raise ValueError(f"Export must have int8 [1,16] input and int8 [1,{len(labels)}] output")
+            raise ValueError(f"Export tensor must have int8 shape {expected_shape}")
     scale, zero_point = input_info["quantization"]
     quantized = quantize_features(features, scale, zero_point)
     scores = []
@@ -103,11 +121,11 @@ def repetition_metrics(targets, scores, groups, names):
 
 def write_action_header(output_dir, labels, policy):
     states = policy["output_states"]
-    mapping = [states.index(name) for name in labels]
+    mapping = [states.index(policy["class_to_action"][name]) for name in labels]
     (output_dir / "emg_actions.h").write_text(
         '#ifndef EMG_ACTIONS_H_\n#define EMG_ACTIONS_H_\n'
         '#include "emg_preprocessing.h"\n#include "emg_labels.h"\n\n'
-        '// Provisional thresholds; see metadata.json for rest-validation status.\n'
+        '// Map model classes to actions, with NO_ACTION as the fallback.\n'
         f'constexpr float kEmgMinConfidence = {policy["min_confidence"]:.9e}f;\n'
         f'constexpr float kEmgMinActivityRms = {policy["min_activity_rms"]:.9e}f;\n'
         f'constexpr int kEmgActionCount = {len(states)};\n'
@@ -129,9 +147,15 @@ def train(args):
     if args.mode is None:
         args.mode = "SIGNED_200HZ" if args.repetition_data else "RAW"
     profile = get_profile(args.mode)
+    window_samples = 80 if args.temporal_context else profile.window_samples
+    temporal_bins = 4 if args.temporal_context else 0
+    input_features = FEATURE_COUNT * (temporal_bins + 1)
     audit = None
     if args.repetition_data:
-        trials, labels, audit = read_repetitions(args.repetition_data, args.mode)
+        trials, labels, audit = read_repetitions(args.repetition_data, args.mode,
+                                                include_rest=getattr(args, 'include_rest', False) or not args.temporal_context)
+        if getattr(args, 'include_rest', False) and 'REST' not in labels:
+            raise ValueError('Calibration requires labeled REST recordings')
         parts = split_repetitions(trials, args.validation_reps, args.test_reps)
     else:
         labels = LABELS
@@ -140,27 +164,51 @@ def train(args):
         parts = split_trials(trials, args.validation_session, args.test_session)
     datasets, counts, groups = {}, {}, {}
     for name, part in parts.items():
-        windows, targets, groups[name] = make_windows(part, args.mode, with_groups=True)
+        windows, targets, groups[name] = make_windows(part, args.mode, with_groups=True,
+                                                       window_samples=window_samples)
         class_counts = np.bincount(targets, minlength=len(labels))
         missing = [labels[i] for i, count in enumerate(class_counts) if count == 0]
         if missing:
             raise ValueError(f"{name}: no complete windows for {missing}")
-        datasets[name] = (windows, extract_features(windows, args.mode), targets)
+        features = extract_features(windows, args.mode, window_samples=window_samples,
+                                    temporal_bins=temporal_bins)
+        datasets[name] = (windows, features, targets)
         counts[name] = dict(zip(labels, class_counts.tolist()))
     # Validate the data before loading the larger training dependency.
     import tensorflow as tf
 
     tf.keras.utils.set_random_seed(args.seed)
-    model = build_model(tf, labels)
+    model = build_model(tf, labels, args.extra_dense_units, input_features)
+    if getattr(args, 'initial_model', None):
+        validate_initial_model(args.initial_model, labels, args.mode, window_samples, temporal_bins)
+        model.load_weights(args.initial_model)
     _, train_x, train_y = datasets["train"]
     _, val_x, val_y = datasets["validation"]
     test_windows, test_x, test_y = datasets["test"]
+    fit_x, fit_y = train_x, train_y
+    augmentation = None
+    if args.augment_copies:
+        augmented_trials = augment_raw_trials(parts["train"], args.augment_copies, args.seed)
+        extra_windows, extra_y = make_windows(augmented_trials, args.mode, window_samples=window_samples)
+        extra_x = extract_features(extra_windows, args.mode, window_samples=window_samples,
+                                   temporal_bins=temporal_bins)
+        fit_x = np.concatenate((train_x, extra_x))
+        fit_y = np.concatenate((train_y, extra_y))
+        augmentation = {
+            "copies_per_training_trial": args.augment_copies,
+            "trial_gain_range": TRIAL_GAIN,
+            "channel_gain_range": CHANNEL_GAIN,
+            "gaussian_noise_std_raw_counts": NOISE_STD,
+            "original_training_windows": len(train_y),
+            "augmented_training_windows": len(extra_y),
+            "calibration": "original_training_windows_only",
+        }
     class_counts = np.bincount(train_y, minlength=len(labels))
     class_weight = {i: float(len(train_y) / (len(labels) * count))
                     for i, count in enumerate(class_counts)}
     model.summary()
     history = model.fit(
-        train_x, train_y, validation_data=(val_x, val_y),
+        fit_x, fit_y, validation_data=(val_x, val_y),
         epochs=args.epochs, batch_size=args.batch_size, class_weight=class_weight,
         callbacks=[tf.keras.callbacks.EarlyStopping(
             monitor="val_loss", patience=10, restore_best_weights=True)], verbose=2)
@@ -197,7 +245,7 @@ def train(args):
     if policy:
         probabilities = (scores.astype(np.float32) - quantization["output"]["zero_point"]) * quantization["output"]["scale"]
         decisions, reasons, confidence, activity = decide(probabilities, test_x, labels, args.mode, policy)
-        actual = np.asarray(labels)[test_y]
+        actual = np.asarray([policy["class_to_action"][label] for label in labels])[test_y]
         states = policy["output_states"]
         decision_metrics = classification_metrics(
             np.asarray([states.index(label) for label in actual]),
@@ -208,6 +256,7 @@ def train(args):
         decision_metrics["active_windows_rejected_as_no_action"] = int(np.sum((decisions == "NO_ACTION") & (actual != "NO_ACTION")))
         metrics["decision_test"] = decision_metrics
     synthetic = args.synthetic or any(t.session_id.startswith("synthetic_") for t in trials)
+    base_features = [f"{stat}_ch{i}" for stat in ("mav", "rms") for i in range(CHANNELS)]
     metadata = {
         "dataset_kind": "synthetic_pipeline_check" if synthetic else "recorded_emg",
         "labels": list(labels), "csv_columns": list(CSV_COLUMNS),
@@ -215,16 +264,17 @@ def train(args):
         "emg_mode": None if args.mode == "SIGNED_200HZ" else f"pyomyo.emg_mode.{args.mode}",
         "acquisition_mode_confirmed": args.mode != "SIGNED_200HZ",
         "sample_rate_hz": profile.sample_rate_hz,
-        "window_samples": profile.window_samples, "stride_samples": profile.stride_samples,
+        "window_samples": window_samples, "stride_samples": profile.stride_samples,
+        "temporal_bins": temporal_bins,
         "sample_dtype": profile.dtype,
-        "features": [f"mav_ch{i}" for i in range(CHANNELS)] +
-                    [f"rms_ch{i}" for i in range(CHANNELS)],
+        "features": base_features + [f"bin{b}_{name}" for b in range(temporal_bins) for name in base_features],
         "feature_transform": "log1p" if args.mode == "PREPROCESSED" else "linear",
         "feature_divisor": float(np.log(65536.0)) if args.mode == "PREPROCESSED" else 128.0,
         "quantization": quantization,
         "sessions": {name: sorted({t.session_id for t in part})
                      for name, part in parts.items()},
         "window_counts": counts,
+        "augmentation": augmentation,
         "source_format": "repetition_csv" if args.repetition_data else "pyomyo_manifest" if args.pyomyo_manifest else "labeled_csv",
         "sources": [str(args.repetition_data)] if args.repetition_data else [str(args.pyomyo_manifest)] if args.pyomyo_manifest else [str(p) for p in args.data],
         "split_strategy": "held_out_repetitions_same_recording_session" if args.repetition_data else "held_out_sessions",
@@ -234,6 +284,13 @@ def train(args):
                                [str(v) if isinstance(v, Path) else v for v in value] if isinstance(value, list) else value
                                for key, value in vars(args).items()},
         "seed": args.seed, "epochs_run": len(history.history["loss"]),
+        "architecture": {
+            "input_features": input_features,
+            "hidden_dense_units": [layer.units for layer in model.layers[:-1]],
+            "hidden_activation": "relu",
+            "output_classes": len(labels),
+            "output_activation": "softmax",
+        },
         "tensorflow_version": tf.__version__, "model_bytes": len(model_bytes),
         "required_micro_ops": ["FullyConnected", "Softmax"], "metrics": metrics,
     }
@@ -248,8 +305,9 @@ def train(args):
         '#include "emg_features.h"\n\n'
         f'constexpr emg::Mode kEmgMode = emg::Mode::{cpp_mode};\n'
         f'using EmgSample = {profile.dtype}_t;\n'
-        f'constexpr int kEmgWindowSamples = {profile.window_samples};\n'
+        f'constexpr int kEmgWindowSamples = {window_samples};\n'
         f'constexpr int kEmgStrideSamples = {profile.stride_samples};\n'
+        f'constexpr int kEmgTemporalBins = {temporal_bins};\n'
         '#endif\n')
     (args.output / "emg_labels.h").write_text(
         '#ifndef EMG_LABELS_H_\n#define EMG_LABELS_H_\n'
@@ -271,7 +329,7 @@ def train(args):
     # Raw windows plus desktop int8 outputs exercise C++ preprocessing AND TFLM.
     with (args.output / "verification.csv").open("w", newline="") as destination:
         writer = csv.writer(destination)
-        writer.writerow([f"sample{s}_ch{c}" for s in range(profile.window_samples)
+        writer.writerow([f"sample{s}_ch{c}" for s in range(window_samples)
                          for c in range(CHANNELS)] + [f"score_{label}" for label in labels])
         for label in range(len(labels)):
             available = np.flatnonzero(test_y == label)
@@ -290,7 +348,7 @@ def main():
     inputs.add_argument("--pyomyo-manifest", type=Path,
                         help="Manifest describing pyomyo Channel_1..8 CSVs or vals*.dat slices")
     inputs.add_argument("--repetition-data", type=Path,
-                        help="Directory of movement/rep/sample CSVs; optional labeled NO_ACTION recordings")
+                        help="Directory of movement/rep/sample CSVs; optional labeled REST recordings")
     parser.add_argument("--mode", choices=PROFILES,
                         help="Recording mode; must match acquisition and deployment")
     parser.add_argument("--validation-session")
@@ -300,6 +358,16 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--extra-dense-units", type=int, default=0,
+                        help="Width of a third hidden ReLU layer (0 keeps the original two layers)")
+    parser.add_argument("--temporal-context", action="store_true",
+                        help="Train the three gestures with 80 RAW samples and four ordered feature bins")
+    parser.add_argument("--augment-copies", type=int, default=0,
+                        help="Generate this many perturbed copies of each RAW training trial")
+    parser.add_argument('--include-rest', action='store_true',
+                        help='Require and retain REST, including for temporal calibration')
+    parser.add_argument('--initial-model', type=Path,
+                        help='Initialize from matching .keras weights with adjacent metadata.json')
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--min-confidence", type=float, default=0.8,
                         help="Provisional NO_ACTION rejection threshold for repetition recordings")
@@ -307,6 +375,12 @@ def main():
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1:
         parser.error("epochs and batch-size must be positive")
+    if args.extra_dense_units < 0:
+        parser.error("extra-dense-units must be nonnegative")
+    if args.temporal_context and (not args.repetition_data or args.mode != "RAW"):
+        parser.error("--temporal-context requires --repetition-data and --mode RAW")
+    if args.augment_copies < 0 or (args.augment_copies and args.mode != 'RAW'):
+        parser.error('--augment-copies requires --mode RAW and a nonnegative count')
     if not 0 <= args.min_confidence <= 1:
         parser.error("min-confidence must be between 0 and 1")
     if not args.repetition_data and (not args.validation_session or not args.test_session):

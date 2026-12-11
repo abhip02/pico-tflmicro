@@ -4,10 +4,12 @@
 #include "tensorflow/lite/schema/schema_generated.h"
 
 static_assert(kEmgMode == emg::Mode::kRaw, "Streaming firmware requires confirmed RAW weights");
-static_assert(kEmgWindowSamples == emg_stream::kWindow && kEmgStrideSamples == emg_stream::kStride,
-              "Streaming and training windows must match");
 namespace emg_stream {
 namespace {
+constexpr int kModelFeatureCount = emg::kFeatureCount * (1 + kEmgTemporalBins);
+constexpr int kBinDivisor = kEmgTemporalBins ? kEmgTemporalBins : 1;
+constexpr int kSamplesPerBin = kEmgWindowSamples / kBinDivisor;
+static_assert(kEmgWindowSamples % kBinDivisor == 0, "Window must divide evenly into bins");
 bool Shape(const TfLiteTensor* t, int width) {
   return t && t->type == kTfLiteInt8 && t->dims && t->dims->size == 2 &&
          t->dims->data[0] == 1 && t->dims->data[1] == width &&
@@ -24,15 +26,20 @@ bool Classifier::Init() {
   interpreter_ = new (storage_) tflite::MicroInterpreter(model, resolver_, arena_, sizeof(arena_));
   initialized_ = interpreter_->AllocateTensors() == kTfLiteOk &&
       interpreter_->inputs_size() == 1 && interpreter_->outputs_size() == 1 &&
-      Shape(interpreter_->input(0), emg::kFeatureCount) && Shape(interpreter_->output(0), kEmgClassCount);
+      Shape(interpreter_->input(0), kModelFeatureCount) && Shape(interpreter_->output(0), kEmgClassCount);
   return initialized_;
 }
-bool Classifier::Predict(const int8_t window[kWindow][8], Prediction* r) {
+bool Classifier::Predict(const int8_t (&window)[kEmgWindowSamples][8], Prediction* r) {
   if (!initialized_) return false;
-  float features[emg::kFeatureCount];
-  emg::ExtractFeatures(window, features, kEmgMode);
+  float features[kModelFeatureCount];
+  emg::ExtractFeatures(window, features, kEmgMode, kEmgWindowSamples);
+  for (int bin = 0; bin < kEmgTemporalBins; ++bin) {
+    emg::ExtractFeatures(window + bin * kSamplesPerBin,
+                         features + (bin + 1) * emg::kFeatureCount, kEmgMode, kSamplesPerBin);
+  }
   auto* input = interpreter_->input(0);
-  if (!emg::QuantizeFeatures(features, input->params.scale, input->params.zero_point, input->data.int8) ||
+  if (!emg::QuantizeFeatures(features, input->params.scale, input->params.zero_point,
+                             input->data.int8, kModelFeatureCount) ||
       interpreter_->Invoke() != kTfLiteOk) { ResetDecision(); return false; }
   const auto* output = interpreter_->output(0);
   memcpy(r->scores, output->data.int8, kEmgClassCount);

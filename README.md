@@ -12,6 +12,12 @@ This version has scripts to upstream changes from the Google codebase. It also
 takes advantage of the RP2040's dual cores for increased speed on some 
 operations.
 
+## Five-output model, motors and live terminal
+
+The `robot5` model from `new-model` is integrated with STOP, forward, reverse,
+left and right commands. See [the Robot5 guide](examples/emg_robot5/README.md)
+for its calibration prompts, driving firmware, and live five-score USB display.
+
 ## Run hello_world on your laptop
 
 The host build runs the bundled int8 sine model through TensorFlow Lite Micro
@@ -130,8 +136,10 @@ For the working SparkFun nRF52840 ASCII stream at 230400 baud, use
 The [live EMG receiver](examples/emg_stream/README.md) provides ASCII UART,
 binary UART and USB-replay firmware for the Pololu 3pi+ 2040, a frozen copy of the recorded
 RAW model, continuous input buffering, 50 ms classification updates, packet-loss
-recovery, and USB diagnostics. It keeps the motors off while the data link is
-being validated. The guide includes an ESP32 sender adapter, the shared packet
+recovery, and USB diagnostics. The `emg_stream*` firmware keeps the motors off;
+the [gesture-driving firmware](examples/emg_stream/LIVE_INFERENCE.md#drive-from-gestures)
+adds straight/left/right modes after three matching predictions. The guide
+includes an ESP32 sender adapter, the shared packet
 format, wiring, and replay tools that work before Bluetooth is available.
 
 ```bash
@@ -141,7 +149,10 @@ format, wiring, and replay tools that work before Bluetooth is available.
 
 These produce `build/firmware/emg_stream_ascii.uf2` (partner ASCII UART input),
 `build/firmware/emg_stream.uf2` (binary UART input) and
-`build/firmware/emg_stream_usb.uf2` (USB bench-test input).
+`build/firmware/emg_stream_usb.uf2` (USB bench-test input), plus
+`build/firmware/emg_drive_ascii.uf2` (ASCII input with motors enabled).
+The ASCII inference and driving targets also have `_deep` variants for the
+extra-dense-layer model.
 
 ## Original Pico setup
 

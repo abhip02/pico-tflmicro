@@ -10,8 +10,10 @@ available for checking the data path without inference.
 This example receives eight-channel RAW Myo data, buffers a rolling 200 ms
 window, extracts the training features, and runs the exported int8 classifier
 every 10 new samples (nominally 50 ms). It prints predictions and connection
-diagnostics over USB. **All firmware variants hold the motor control pins low.**
-Gesture-to-wheel mapping is a later integration step.
+diagnostics over USB. The **`emg_stream*` variants keep motors off**.
+The **`emg_drive_ascii*` variants enable gesture driving**: fist goes straight,
+flexion pivots left, and extension pivots right, after three matching predictions.
+See [driving, stopping and tuning](LIVE_INFERENCE.md#drive-from-gestures).
 
 The `hello_world` firmware remains a separate sine-model demo.
 
@@ -20,6 +22,8 @@ The `hello_world` firmware remains a separate sine-model demo.
 | Item | Purpose |
 | --- | --- |
 | `build/firmware/emg_stream_ascii.uf2` | Partner nRF52840 ASCII UART input at 230400 baud on GP29; use this for the current setup |
+| `build/firmware/emg_drive_ascii.uf2` | Same ASCII input and model, with gesture-controlled motors |
+| `build/firmware/emg_drive_ascii_deep.uf2` | Gesture driving with the extra-dense-layer model |
 | [monitor_inference.py](monitor_inference.py) | Display live USB predictions and save every received prediction to CSV |
 | [myo_nrf52840/myo_nrf52840.ino](myo_nrf52840/myo_nrf52840.ino) | SparkFun Pro nRF52840 Mini BLE receiver; [Arduino setup](myo_nrf52840/README.md) |
 | [myo_sparthan/myo_sparthan.ino](myo_sparthan/myo_sparthan.ino) | Sparthan Myo BLE receiver and Serial Monitor/Plotter bring-up; [Arduino setup](myo_sparthan/README.md) |
@@ -170,17 +174,22 @@ Open the robot's USB serial port at 115200 after flashing UART firmware:
 screen /dev/cu.usbmodemXXXX 115200
 ```
 
-The startup line identifies `UART0_GP29` or `USB_TEST`, `format`, `baud`, `mode=RAW`, `motors=OFF`,
+The startup line identifies `UART0_GP29` or `USB_TEST`, `format`, `baud`, `mode=RAW`,
+`motors=OFF` (diagnostic) or `motors=ENABLED` (driving),
 model initialization and actual target tensor-arena use. Prediction lines are:
 
 ```text
-prediction,number,uptime_ms,last_sample,label,confidence,activity,action,stable_action,inference_us,p_FIST,p_WRIST_EXTENSION,p_WRIST_FLEXION
+prediction,number,uptime_ms,last_sample,label,confidence,activity,action,stable_action,inference_us,p_FIST,p_WRIST_EXTENSION,p_WRIST_FLEXION,p_REST
 ```
 
-`label` is the highest-scoring model class. `action` applies the exported
-confidence/activity rejection policy. `stable_action` requires three consecutive
-matching nonzero actions; rejection clears it immediately. In steady data,
-three decisions span 100 ms after the first decision. Neither field drives motors.
+`label` is the highest-scoring model class. A `REST` prediction maps to
+`NO_ACTION`. `action` also applies the exported confidence and activity
+thresholds. `stable_action` requires three consecutive matching nonzero actions
+to start or switch movement; it holds the previous confirmed action while a
+different gesture is pending. Rejection clears it immediately. In steady data,
+three decisions span 100 ms after the first decision. Driving firmware applies
+`stable_action` to the wheels and reports `drive_mode,STRAIGHT`, `LEFT`, `RIGHT`,
+or `STOPPED` when it changes. Status also includes `drive_mode=...`.
 
 Once per second, status shows accepted samples/packets, buffered samples, invalid
 packets, discontinuities, stale events, receive overflows, UART errors, discarded
@@ -197,21 +206,31 @@ window; no prediction occurs until it has filled again. No data for 250 ms
 causes `event,stale,NO_ACTION`. These are initial engineering timeout settings
 in `stream.h`, to validate with the real BLE link. If processing falls behind,
 only the latest complete window is retained and skipped windows are counted.
+Driving firmware stops and clears its confirmations on these resets, inference
+failure, or expired results; movement requires a new confirmation streak.
 
 ## Model and validation limits
 
-`model/` freezes the recorded model exported from
-`build/emg-recorded-actions/model`. Its weights are unchanged. The original
-training profile was `SIGNED_200HZ`; the deployment copy records the user's RAW
-confirmation and uses the identical MAV/RMS transform. Training arguments and
-metrics remain in metadata, along with the model SHA-256 and provenance.
+**Best live model so far.** The wearer reported the strongest live performance
+with the original three-class model trained on fist, wrist extension, and wrist
+flexion. Use it as the reference for future live comparisons. The local Keras
+and int8 TFLite exports are in `build/emg-recorded-actions/model/`.
+The matching int8 model is in
+[commit `3151596`](https://github.com/abhip02/pico-tflmicro/tree/3151596/examples/emg_stream/model).
 
-Input is `[1,16]` int8 features; output is `[1,3]` int8 scores ordered as
-`FIST`, `WRIST_EXTENSION`, `WRIST_FLEXION`. The 40x8 sensor window must first go
-through `emg_features.h`; its bytes cannot be copied directly to the model input.
-`NO_ACTION` is a rejection rule, not a trained rest class. The current 0.8
-confidence and approximately 5.0 activity thresholds have not been validated
-on labeled rest. Held-out repetitions came from the same recording session.
+The [deployed model](model/metadata.json) uses all four RAW recordings in
+`sample_data/`. The metadata records the training command, recording hashes,
+model hash, and metrics.
+
+The model takes `[1,16]` int8 MAV/RMS features and returns `[1,4]` int8 scores
+in this order: `FIST`, `WRIST_EXTENSION`, `WRIST_FLEXION`, `REST`. The trained
+`REST` class maps to `NO_ACTION`, which is also the fallback for low confidence
+or activity.
+
+The held-out repetitions yielded 99.69% int8 window accuracy and 482/482
+correct rest windows. The decision policy issued zero movement actions on those
+rest windows. This evaluation holds out repetitions from the supplied recordings.
+Live accuracy on a new wearer or recording session remains unverified.
 
 `verification.csv` contains recorded EMG windows and desktop reference scores;
 handle it like the source recordings. Tests exercise the full packet-to-model

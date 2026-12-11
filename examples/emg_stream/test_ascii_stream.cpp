@@ -60,5 +60,16 @@ int main() {
   CHECK(format.buffered_samples() == 1 && !format.TakeWindow(window));
   Sample(format, 40, 200000);
   CHECK(format.buffered_samples() == 1 && !format.TakeWindow(window));
+
+  // The receiver inserts an acceleration record after every four EMG samples.
+  AsciiStream mixed;
+  for (uint32_t i = 0; i < kWindow; ++i) {
+    Sample(mixed, 22506 + i, 5000 * i);
+    if (i % 4 == 3) Text(mixed, "A,21790,-37,-845,1591\n", 5000 * i + 100);
+  }
+  CHECK(mixed.TakeWindow(window));
+  CHECK(mixed.stats().samples == kWindow && mixed.stats().invalid == 0);
+  CHECK(mixed.last_sequence() == 22506 + kWindow - 1);
+
   std::puts("ASCII window, timing and recovery checks passed");
 }

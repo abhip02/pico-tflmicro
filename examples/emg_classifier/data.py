@@ -135,40 +135,53 @@ def split_trials(trials, validation_session, test_session):
     return parts
 
 
-def make_windows(trials, mode="RAW", with_groups=False):
+def make_windows(trials, mode="RAW", with_groups=False, *, window_samples=None):
     """Never cross trial boundaries or gaps in sample_index."""
     profile = get_profile(mode)
+    size = profile.window_samples if window_samples is None else window_samples
+    if size < 1:
+        raise ValueError("Window size must be positive")
     windows, labels, groups = [], [], []
     for trial in trials:
         if trial.mode != mode:
             raise ValueError(f"Cannot mix {trial.mode} recordings with a {mode} model")
         boundaries = np.flatnonzero(np.diff(trial.indices) != 1) + 1
         for segment in np.split(trial.samples, boundaries):
-            for start in range(0, len(segment) - profile.window_samples + 1, profile.stride_samples):
-                windows.append(segment[start:start + profile.window_samples])
+            for start in range(0, len(segment) - size + 1, profile.stride_samples):
+                windows.append(segment[start:start + size])
                 labels.append(trial.label)
                 groups.append((trial.session_id, trial.trial_id))
     if not windows:
-        raise ValueError(f"No complete windows: need {profile.window_samples} consecutive "
+        raise ValueError(f"No complete windows: need {size} consecutive "
                          "samples per held gesture")
     result = (np.stack(windows), np.asarray(labels, dtype=np.int64))
     return result + (groups,) if with_groups else result
 
 
-def extract_features(windows, mode="RAW"):
-    """MAV ch0..7, then RMS ch0..7; mode-specific scaling to [0, 1]."""
+def extract_features(windows, mode="RAW", *, window_samples=None, temporal_bins=0):
+    """Whole-window MAV/RMS, then optional oldest-to-newest bin MAV/RMS."""
     profile = get_profile(mode)
+    size = profile.window_samples if window_samples is None else window_samples
     values = np.asarray(windows)
-    if values.ndim < 2 or values.shape[-2:] != (profile.window_samples, CHANNELS):
-        raise ValueError(f"Expected shape (..., {profile.window_samples}, 8)")
+    if size < 1 or values.ndim < 2 or values.shape[-2:] != (size, CHANNELS):
+        raise ValueError(f"Expected shape (..., {size}, 8)")
+    if temporal_bins < 0 or (temporal_bins and size % temporal_bins):
+        raise ValueError("Temporal bins must divide the window evenly")
     validate_samples(values.reshape(-1, CHANNELS), mode)
     # Double precision avoids uint16 square overflow and preserves sums for
     # PREPROCESSED. Convert the final model input to float32.
     values = values.astype(np.float64)
     # Cast before abs/square so -128 and squared int8 values cannot overflow.
-    mav = np.mean(np.abs(values), axis=-2)
-    rms = np.sqrt(np.mean(values * values, axis=-2))
-    features = np.concatenate((mav, rms), axis=-1)
+    def summarize(samples):
+        mav = np.mean(np.abs(samples), axis=-2)
+        rms = np.sqrt(np.mean(samples * samples, axis=-2))
+        return np.concatenate((mav, rms), axis=-1)
+
+    features = summarize(values)
+    if temporal_bins:
+        chunks = values.reshape(*values.shape[:-2], temporal_bins, size // temporal_bins, CHANNELS)
+        ordered = summarize(chunks).reshape(*values.shape[:-2], temporal_bins * FEATURE_COUNT)
+        features = np.concatenate((features, ordered), axis=-1)
     if mode == "PREPROCESSED":
         # The uint16 container has a much wider range than typical readings.
         # Log scaling retains low-amplitude detail without guessing a cutoff.

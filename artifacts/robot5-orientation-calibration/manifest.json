@@ -1,0 +1,38 @@
+{
+  "model_source_commit": "d517d32b7817b7797317fcff3c6efd2c9ddac52d",
+  "model_outputs": [
+    "STOP",
+    "FWD",
+    "REV",
+    "LEFT",
+    "RIGHT"
+  ],
+  "flashed_file": "emg_robot5_calibrate_ascii.uf2",
+  "hardware_check": "USB boot verified with the motors stopped and calibration waiting for Myo",
+  "artifacts": {
+    "emg_robot5_ascii.uf2": {
+      "bytes": 514048,
+      "sha256": "6de101d7e32c5ae56d5fd740b6ff7a5f5e5725169d8876b492783e8cf633f481"
+    },
+    "emg_robot5_ascii.elf": {
+      "bytes": 623232,
+      "sha256": "b2e0d563472e1e2576687c312108d427f1df32f4f72cf59826f2586a0ed53e96"
+    },
+    "emg_robot5_drive_ascii.uf2": {
+      "bytes": 514048,
+      "sha256": "6f28c0be1b67c44750c5fc3c994a57eca251c2aca658b22b3c78de5f6e8b64e9"
+    },
+    "emg_robot5_drive_ascii.elf": {
+      "bytes": 627396,
+      "sha256": "3c626343f618eac4d836c8b6760cb46d90ada3b52a4b6d00d6839bfe4c13a681"
+    },
+    "emg_robot5_calibrate_ascii.uf2": {
+      "bytes": 514048,
+      "sha256": "72c49156f1ea547968aba69d435e88e7eaa6595fcb320787688a392f1af3dc33"
+    },
+    "emg_robot5_calibrate_ascii.elf": {
+      "bytes": 627328,
+      "sha256": "07771ab9826d56b48d9d06170146fb9b360cb9e6215d65a216a5c005ad76611f"
+    }
+  }
+}

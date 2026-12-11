@@ -1,0 +1,2 @@
+-r ../emg_classifier/requirements.txt
+pyserial==3.5

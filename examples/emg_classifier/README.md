@@ -134,12 +134,51 @@ errors, especially unintended movement during STOP, on real recordings before
 integrating motor control. Softmax scores alone are not reliable unknown-gesture
 detection; untrained gestures can receive high scores.
 
+For the four-class model used by the live Myo firmware, train from the
+repetition CSVs in `sample_data/`, including `rest.csv`:
+
+```bash
+build/emg-venv/bin/python examples/emg_classifier/train.py \
+  --repetition-data sample_data --mode RAW --epochs 80 \
+  --output build/emg-recorded-rest/model
+```
+
+This uses repetitions 1–15 for training, 16–20 for validation, and 21–25 for
+testing in each class. The model learns **FIST**, **WRIST_EXTENSION**,
+**WRIST_FLEXION**, and **REST**. The decision layer maps `REST` to `NO_ACTION`.
+See the [live model details](../emg_stream/README.md#model-and-validation-limits)
+for the deployed export.
+
+For the live model variant with a third hidden layer, add
+`--extra-dense-units 16` to the same command and set
+`--output build/emg-recorded-rest-deep/model`. That trains a
+16 → 32 → 16 → 16 → 4 network on the same repetitions.
+
+For the longer-input three-gesture model, use:
+
+```bash
+build/emg-venv/bin/python examples/emg_classifier/train.py \
+  --repetition-data sample_data --mode RAW --epochs 80 --temporal-context \
+  --output build/emg-temporal/model
+```
+
+This variant uses 80 samples per channel and 80 MAV/RMS features per
+prediction. It keeps the two original hidden layers and compares to
+the three-gesture model on the same held-out repetitions.
+
+For the paired augmented run, add `--augment-copies 2` and use
+`--output build/emg-temporal-augmented/model`. Each training repetition
+contributes its original recording and two copies with modest gain changes
+and Gaussian noise. The split happens first. Repetitions 16–20 are used for
+validation and 21–25 for testing, with the original recordings in both splits.
+The int8 representative dataset also uses the original training recordings.
+
 Each output directory contains:
 
 | File | Purpose |
 | --- | --- |
 | `emg_model.keras` | Trained float model for Python |
-| `emg_model_int8.tflite` | Integer-only model, input `[1,16]`, output `[1,5]` |
+| `emg_model_int8.tflite` | Integer-only model with one output score per trained class |
 | `emg_model_data.cpp` / `.h` | Aligned C++ model byte array for firmware |
 | `emg_preprocessing.h` | Recording mode, sample type, window length and stride for firmware |
 | `metadata.json` | Labels, features, split IDs, quantization, provenance, metrics |

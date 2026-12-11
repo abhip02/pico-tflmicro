@@ -1,0 +1,38 @@
+set(robot5_runtime "${PROJECT_SOURCE_DIR}/emg_runtime")
+add_library(emg_robot5_runtime STATIC
+  "${robot5_runtime}/emg_classifier.cpp"
+  "${robot5_runtime}/models/emg_robot5_model_data.cpp")
+target_include_directories(emg_robot5_runtime PUBLIC
+  "${robot5_runtime}" "${robot5_runtime}/models")
+target_link_libraries(emg_robot5_runtime PUBLIC pico-tflmicro)
+if(TFLM_BUILD_HOST)
+  add_executable(emg_robot5_runtime_test test_runtime.cpp)
+  target_link_libraries(emg_robot5_runtime_test PRIVATE emg_robot5_runtime)
+  add_test(NAME emg_robot5_runtime COMMAND emg_robot5_runtime_test)
+  add_executable(emg_robot5_control_test test_control.cpp)
+  target_include_directories(emg_robot5_control_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../emg_stream")
+  target_link_libraries(emg_robot5_control_test PRIVATE emg_robot5_runtime)
+  add_test(NAME emg_robot5_control COMMAND emg_robot5_control_test)
+  add_executable(emg_robot5_input_test test_input.cpp)
+  target_include_directories(emg_robot5_input_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../emg_stream")
+  add_test(NAME emg_robot5_input COMMAND emg_robot5_input_test)
+  add_executable(emg_robot5_firmware_test test_firmware.cpp calibration_screen.cpp
+    "${CMAKE_CURRENT_LIST_DIR}/../emg_stream/drive.cpp")
+  target_include_directories(emg_robot5_firmware_test PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/test_hal" "${CMAKE_CURRENT_LIST_DIR}/../emg_stream")
+  target_link_libraries(emg_robot5_firmware_test PRIVATE emg_robot5_runtime)
+  add_test(NAME emg_robot5_firmware COMMAND emg_robot5_firmware_test)
+elseif(PICO_BOARD STREQUAL "pololu_3pi_2040_robot")
+  foreach(target IN ITEMS emg_robot5_ascii emg_robot5_drive_ascii emg_robot5_calibrate_ascii)
+    add_executable(${target} main.cpp calibration_screen.cpp "${CMAKE_CURRENT_LIST_DIR}/../emg_stream/drive.cpp")
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../emg_stream")
+    target_link_libraries(${target} PRIVATE emg_robot5_runtime hardware_uart hardware_irq hardware_pwm hardware_spi pico_stdlib)
+    target_compile_definitions(${target} PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=1000
+      PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0 PICO_STACK_SIZE=0x1000)
+    pico_enable_stdio_usb(${target} 1)
+    pico_enable_stdio_uart(${target} 0)
+    pico_add_extra_outputs(${target})
+  endforeach()
+  target_compile_definitions(emg_robot5_drive_ascii PRIVATE EMG_ENABLE_MOTORS=1 EMG_PRETRAINED_DRIVE=1)
+  target_compile_definitions(emg_robot5_calibrate_ascii PRIVATE EMG_ENABLE_MOTORS=1)
+endif()

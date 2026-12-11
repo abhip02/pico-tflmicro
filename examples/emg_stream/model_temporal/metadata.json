@@ -1,0 +1,552 @@
+{
+  "dataset_kind": "recorded_emg",
+  "labels": [
+    "FIST",
+    "WRIST_EXTENSION",
+    "WRIST_FLEXION"
+  ],
+  "csv_columns": [
+    "session_id",
+    "trial_id",
+    "sample_index",
+    "label",
+    "ch0",
+    "ch1",
+    "ch2",
+    "ch3",
+    "ch4",
+    "ch5",
+    "ch6",
+    "ch7"
+  ],
+  "preprocessing_profile": "RAW",
+  "emg_mode": "pyomyo.emg_mode.RAW",
+  "acquisition_mode_confirmed": true,
+  "sample_rate_hz": 200,
+  "window_samples": 80,
+  "stride_samples": 10,
+  "temporal_bins": 4,
+  "sample_dtype": "int8",
+  "features": [
+    "mav_ch0",
+    "mav_ch1",
+    "mav_ch2",
+    "mav_ch3",
+    "mav_ch4",
+    "mav_ch5",
+    "mav_ch6",
+    "mav_ch7",
+    "rms_ch0",
+    "rms_ch1",
+    "rms_ch2",
+    "rms_ch3",
+    "rms_ch4",
+    "rms_ch5",
+    "rms_ch6",
+    "rms_ch7",
+    "bin0_mav_ch0",
+    "bin0_mav_ch1",
+    "bin0_mav_ch2",
+    "bin0_mav_ch3",
+    "bin0_mav_ch4",
+    "bin0_mav_ch5",
+    "bin0_mav_ch6",
+    "bin0_mav_ch7",
+    "bin0_rms_ch0",
+    "bin0_rms_ch1",
+    "bin0_rms_ch2",
+    "bin0_rms_ch3",
+    "bin0_rms_ch4",
+    "bin0_rms_ch5",
+    "bin0_rms_ch6",
+    "bin0_rms_ch7",
+    "bin1_mav_ch0",
+    "bin1_mav_ch1",
+    "bin1_mav_ch2",
+    "bin1_mav_ch3",
+    "bin1_mav_ch4",
+    "bin1_mav_ch5",
+    "bin1_mav_ch6",
+    "bin1_mav_ch7",
+    "bin1_rms_ch0",
+    "bin1_rms_ch1",
+    "bin1_rms_ch2",
+    "bin1_rms_ch3",
+    "bin1_rms_ch4",
+    "bin1_rms_ch5",
+    "bin1_rms_ch6",
+    "bin1_rms_ch7",
+    "bin2_mav_ch0",
+    "bin2_mav_ch1",
+    "bin2_mav_ch2",
+    "bin2_mav_ch3",
+    "bin2_mav_ch4",
+    "bin2_mav_ch5",
+    "bin2_mav_ch6",
+    "bin2_mav_ch7",
+    "bin2_rms_ch0",
+    "bin2_rms_ch1",
+    "bin2_rms_ch2",
+    "bin2_rms_ch3",
+    "bin2_rms_ch4",
+    "bin2_rms_ch5",
+    "bin2_rms_ch6",
+    "bin2_rms_ch7",
+    "bin3_mav_ch0",
+    "bin3_mav_ch1",
+    "bin3_mav_ch2",
+    "bin3_mav_ch3",
+    "bin3_mav_ch4",
+    "bin3_mav_ch5",
+    "bin3_mav_ch6",
+    "bin3_mav_ch7",
+    "bin3_rms_ch0",
+    "bin3_rms_ch1",
+    "bin3_rms_ch2",
+    "bin3_rms_ch3",
+    "bin3_rms_ch4",
+    "bin3_rms_ch5",
+    "bin3_rms_ch6",
+    "bin3_rms_ch7"
+  ],
+  "feature_transform": "linear",
+  "feature_divisor": 128.0,
+  "quantization": {
+    "input": {
+      "scale": 0.003460789332166314,
+      "zero_point": -128
+    },
+    "output": {
+      "scale": 0.00390625,
+      "zero_point": -128
+    }
+  },
+  "sessions": {
+    "train": [
+      "recorded_session"
+    ],
+    "validation": [
+      "recorded_session"
+    ],
+    "test": [
+      "recorded_session"
+    ]
+  },
+  "window_counts": {
+    "train": {
+      "FIST": 1383,
+      "WRIST_EXTENSION": 1383,
+      "WRIST_FLEXION": 1386
+    },
+    "validation": {
+      "FIST": 461,
+      "WRIST_EXTENSION": 461,
+      "WRIST_FLEXION": 460
+    },
+    "test": {
+      "FIST": 462,
+      "WRIST_EXTENSION": 461,
+      "WRIST_FLEXION": 461
+    }
+  },
+  "source_format": "repetition_csv",
+  "sources": [
+    "sample_data"
+  ],
+  "split_strategy": "held_out_repetitions_same_recording_session",
+  "split_trials": {
+    "train": [
+      "FIST/rep_01/segment_0",
+      "FIST/rep_02/segment_0",
+      "FIST/rep_03/segment_0",
+      "FIST/rep_04/segment_0",
+      "FIST/rep_05/segment_0",
+      "FIST/rep_06/segment_0",
+      "FIST/rep_07/segment_0",
+      "FIST/rep_08/segment_0",
+      "FIST/rep_09/segment_0",
+      "FIST/rep_10/segment_0",
+      "FIST/rep_11/segment_0",
+      "FIST/rep_12/segment_0",
+      "FIST/rep_13/segment_0",
+      "FIST/rep_14/segment_0",
+      "FIST/rep_15/segment_0",
+      "WRIST_EXTENSION/rep_01/segment_0",
+      "WRIST_EXTENSION/rep_02/segment_0",
+      "WRIST_EXTENSION/rep_03/segment_0",
+      "WRIST_EXTENSION/rep_04/segment_0",
+      "WRIST_EXTENSION/rep_05/segment_0",
+      "WRIST_EXTENSION/rep_06/segment_0",
+      "WRIST_EXTENSION/rep_07/segment_0",
+      "WRIST_EXTENSION/rep_08/segment_0",
+      "WRIST_EXTENSION/rep_09/segment_0",
+      "WRIST_EXTENSION/rep_10/segment_0",
+      "WRIST_EXTENSION/rep_11/segment_0",
+      "WRIST_EXTENSION/rep_12/segment_0",
+      "WRIST_EXTENSION/rep_13/segment_0",
+      "WRIST_EXTENSION/rep_14/segment_0",
+      "WRIST_EXTENSION/rep_15/segment_0",
+      "WRIST_FLEXION/rep_01/segment_0",
+      "WRIST_FLEXION/rep_02/segment_0",
+      "WRIST_FLEXION/rep_03/segment_0",
+      "WRIST_FLEXION/rep_04/segment_0",
+      "WRIST_FLEXION/rep_05/segment_0",
+      "WRIST_FLEXION/rep_06/segment_0",
+      "WRIST_FLEXION/rep_07/segment_0",
+      "WRIST_FLEXION/rep_08/segment_0",
+      "WRIST_FLEXION/rep_09/segment_0",
+      "WRIST_FLEXION/rep_10/segment_0",
+      "WRIST_FLEXION/rep_11/segment_0",
+      "WRIST_FLEXION/rep_12/segment_0",
+      "WRIST_FLEXION/rep_13/segment_0",
+      "WRIST_FLEXION/rep_14/segment_0",
+      "WRIST_FLEXION/rep_15/segment_0"
+    ],
+    "validation": [
+      "FIST/rep_16/segment_0",
+      "FIST/rep_17/segment_0",
+      "FIST/rep_18/segment_0",
+      "FIST/rep_19/segment_0",
+      "FIST/rep_20/segment_0",
+      "WRIST_EXTENSION/rep_16/segment_0",
+      "WRIST_EXTENSION/rep_17/segment_0",
+      "WRIST_EXTENSION/rep_18/segment_0",
+      "WRIST_EXTENSION/rep_19/segment_0",
+      "WRIST_EXTENSION/rep_20/segment_0",
+      "WRIST_FLEXION/rep_16/segment_0",
+      "WRIST_FLEXION/rep_17/segment_0",
+      "WRIST_FLEXION/rep_18/segment_0",
+      "WRIST_FLEXION/rep_19/segment_0",
+      "WRIST_FLEXION/rep_20/segment_0"
+    ],
+    "test": [
+      "FIST/rep_21/segment_0",
+      "FIST/rep_22/segment_0",
+      "FIST/rep_23/segment_0",
+      "FIST/rep_24/segment_0",
+      "FIST/rep_25/segment_0",
+      "WRIST_EXTENSION/rep_21/segment_0",
+      "WRIST_EXTENSION/rep_22/segment_0",
+      "WRIST_EXTENSION/rep_23/segment_0",
+      "WRIST_EXTENSION/rep_24/segment_0",
+      "WRIST_EXTENSION/rep_25/segment_0",
+      "WRIST_FLEXION/rep_21/segment_0",
+      "WRIST_FLEXION/rep_22/segment_0",
+      "WRIST_FLEXION/rep_23/segment_0",
+      "WRIST_FLEXION/rep_24/segment_0",
+      "WRIST_FLEXION/rep_25/segment_0"
+    ]
+  },
+  "decision_policy": {
+    "output_states": [
+      "NO_ACTION",
+      "FIST",
+      "WRIST_EXTENSION",
+      "WRIST_FLEXION"
+    ],
+    "class_to_action": {
+      "FIST": "FIST",
+      "WRIST_EXTENSION": "WRIST_EXTENSION",
+      "WRIST_FLEXION": "WRIST_FLEXION"
+    },
+    "min_confidence": 0.8,
+    "min_activity_rms": 5.148550868182074,
+    "rest_is_trained_class": false,
+    "threshold_method": "half_minimum_per_movement_training_5th_percentile_rms",
+    "thresholds_validated_on_rest": false,
+    "note": "Low activity or low confidence returns NO_ACTION. A learned REST prediction also returns NO_ACTION."
+  },
+  "training_arguments": {
+    "data": null,
+    "pyomyo_manifest": null,
+    "repetition_data": "sample_data",
+    "mode": "RAW",
+    "validation_session": null,
+    "test_session": null,
+    "validation_reps": [
+      16,
+      17,
+      18,
+      19,
+      20
+    ],
+    "test_reps": [
+      21,
+      22,
+      23,
+      24,
+      25
+    ],
+    "output": "build/emg-temporal/model",
+    "epochs": 80,
+    "batch_size": 32,
+    "extra_dense_units": 0,
+    "temporal_context": true,
+    "seed": 42,
+    "min_confidence": 0.8,
+    "synthetic": false
+  },
+  "seed": 42,
+  "epochs_run": 80,
+  "architecture": {
+    "input_features": 80,
+    "hidden_dense_units": [
+      32,
+      16
+    ],
+    "hidden_activation": "relu",
+    "output_classes": 3,
+    "output_activation": "softmax"
+  },
+  "tensorflow_version": "2.20.0",
+  "model_bytes": 6976,
+  "required_micro_ops": [
+    "FullyConnected",
+    "Softmax"
+  ],
+  "metrics": {
+    "float_test": {
+      "accuracy": 0.9992774566473989,
+      "confusion_matrix_actual_rows_predicted_columns": [
+        [
+          462,
+          0,
+          0
+        ],
+        [
+          0,
+          461,
+          0
+        ],
+        [
+          1,
+          0,
+          460
+        ]
+      ],
+      "per_class_recall": {
+        "FIST": 1.0,
+        "WRIST_EXTENSION": 1.0,
+        "WRIST_FLEXION": 0.9978308026030369
+      }
+    },
+    "int8_test": {
+      "accuracy": 0.9992774566473989,
+      "confusion_matrix_actual_rows_predicted_columns": [
+        [
+          462,
+          0,
+          0
+        ],
+        [
+          0,
+          461,
+          0
+        ],
+        [
+          1,
+          0,
+          460
+        ]
+      ],
+      "per_class_recall": {
+        "FIST": 1.0,
+        "WRIST_EXTENSION": 1.0,
+        "WRIST_FLEXION": 0.9978308026030369
+      }
+    },
+    "float_int8_agreement": 1.0,
+    "int8_repetition_test": {
+      "accuracy": 1.0,
+      "confusion_matrix_actual_rows_predicted_columns": [
+        [
+          5,
+          0,
+          0
+        ],
+        [
+          0,
+          5,
+          0
+        ],
+        [
+          0,
+          0,
+          5
+        ]
+      ],
+      "per_class_recall": {
+        "FIST": 1.0,
+        "WRIST_EXTENSION": 1.0,
+        "WRIST_FLEXION": 1.0
+      },
+      "aggregation": "mean_output_scores_over_complete_repetition",
+      "repetitions": [
+        {
+          "trial": "FIST/rep_21",
+          "actual": "FIST",
+          "predicted": "FIST",
+          "windows": 93
+        },
+        {
+          "trial": "FIST/rep_22",
+          "actual": "FIST",
+          "predicted": "FIST",
+          "windows": 92
+        },
+        {
+          "trial": "FIST/rep_23",
+          "actual": "FIST",
+          "predicted": "FIST",
+          "windows": 92
+        },
+        {
+          "trial": "FIST/rep_24",
+          "actual": "FIST",
+          "predicted": "FIST",
+          "windows": 93
+        },
+        {
+          "trial": "FIST/rep_25",
+          "actual": "FIST",
+          "predicted": "FIST",
+          "windows": 92
+        },
+        {
+          "trial": "WRIST_EXTENSION/rep_21",
+          "actual": "WRIST_EXTENSION",
+          "predicted": "WRIST_EXTENSION",
+          "windows": 92
+        },
+        {
+          "trial": "WRIST_EXTENSION/rep_22",
+          "actual": "WRIST_EXTENSION",
+          "predicted": "WRIST_EXTENSION",
+          "windows": 92
+        },
+        {
+          "trial": "WRIST_EXTENSION/rep_23",
+          "actual": "WRIST_EXTENSION",
+          "predicted": "WRIST_EXTENSION",
+          "windows": 92
+        },
+        {
+          "trial": "WRIST_EXTENSION/rep_24",
+          "actual": "WRIST_EXTENSION",
+          "predicted": "WRIST_EXTENSION",
+          "windows": 93
+        },
+        {
+          "trial": "WRIST_EXTENSION/rep_25",
+          "actual": "WRIST_EXTENSION",
+          "predicted": "WRIST_EXTENSION",
+          "windows": 92
+        },
+        {
+          "trial": "WRIST_FLEXION/rep_21",
+          "actual": "WRIST_FLEXION",
+          "predicted": "WRIST_FLEXION",
+          "windows": 92
+        },
+        {
+          "trial": "WRIST_FLEXION/rep_22",
+          "actual": "WRIST_FLEXION",
+          "predicted": "WRIST_FLEXION",
+          "windows": 93
+        },
+        {
+          "trial": "WRIST_FLEXION/rep_23",
+          "actual": "WRIST_FLEXION",
+          "predicted": "WRIST_FLEXION",
+          "windows": 92
+        },
+        {
+          "trial": "WRIST_FLEXION/rep_24",
+          "actual": "WRIST_FLEXION",
+          "predicted": "WRIST_FLEXION",
+          "windows": 92
+        },
+        {
+          "trial": "WRIST_FLEXION/rep_25",
+          "actual": "WRIST_FLEXION",
+          "predicted": "WRIST_FLEXION",
+          "windows": 92
+        }
+      ]
+    },
+    "decision_test": {
+      "accuracy": 0.9992774566473989,
+      "confusion_matrix_actual_rows_predicted_columns": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          462,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          461,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          460
+        ]
+      ],
+      "per_class_recall": {
+        "NO_ACTION": null,
+        "FIST": 1.0,
+        "WRIST_EXTENSION": 1.0,
+        "WRIST_FLEXION": 0.9978308026030369
+      },
+      "false_action_rate_on_labeled_rest": null,
+      "active_windows_rejected_as_no_action": 0
+    }
+  },
+  "deployment_provenance": {
+    "source": "build/emg-temporal/model",
+    "recordings": [
+      {
+        "file": "sample_data/fist.csv",
+        "sha256": "8e086f0285ef6ecfedbf975ee953c2bebe969ff0ed2bfe1edef8683d6f5a00a0"
+      },
+      {
+        "file": "sample_data/wrist_extension.csv",
+        "sha256": "b3a9305a94040f4c15f211dde9f9a172f9d996feb20aa6bff8e9aab671a8eb8c"
+      },
+      {
+        "file": "sample_data/wrist_flexion.csv",
+        "sha256": "6f910ad3b8a2e32a30871455311dea41e2fa8689162dd23154d298858f1aabda"
+      }
+    ],
+    "model_sha256": "e956ea7af103a843623538c6e921bc333c3880a9e478034a7e2ce92daf7d54e1",
+    "comparison_model_commit": "3151596"
+  },
+  "matched_endpoint_comparison": {
+    "baseline_commit": "3151596",
+    "description": "Held-out repetitions 21\u201325. Temporal model uses all 80 samples and the baseline uses the latest 40 at the same endpoints. Rest windows are evaluated through the respective action rules.",
+    "results": {
+      "original": {
+        "correct": 1382,
+        "test_windows": 1384,
+        "rest_movement_actions": 224,
+        "rest_windows": 462
+      },
+      "temporal": {
+        "correct": 1383,
+        "test_windows": 1384,
+        "rest_movement_actions": 160,
+        "rest_windows": 462
+      }
+    }
+  }
+}

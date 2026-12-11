@@ -3,7 +3,8 @@
   "labels": [
     "FIST",
     "WRIST_EXTENSION",
-    "WRIST_FLEXION"
+    "WRIST_FLEXION",
+    "REST"
   ],
   "csv_columns": [
     "session_id",
@@ -71,17 +72,20 @@
     "train": {
       "FIST": 1443,
       "WRIST_EXTENSION": 1443,
-      "WRIST_FLEXION": 1446
+      "WRIST_FLEXION": 1446,
+      "REST": 1447
     },
     "validation": {
       "FIST": 481,
       "WRIST_EXTENSION": 481,
-      "WRIST_FLEXION": 480
+      "WRIST_FLEXION": 480,
+      "REST": 483
     },
     "test": {
       "FIST": 482,
       "WRIST_EXTENSION": 481,
-      "WRIST_FLEXION": 481
+      "WRIST_FLEXION": 481,
+      "REST": 482
     }
   },
   "source_format": "repetition_csv",
@@ -106,6 +110,21 @@
       "FIST/rep_13/segment_0",
       "FIST/rep_14/segment_0",
       "FIST/rep_15/segment_0",
+      "REST/rep_01/segment_0",
+      "REST/rep_02/segment_0",
+      "REST/rep_03/segment_0",
+      "REST/rep_04/segment_0",
+      "REST/rep_05/segment_0",
+      "REST/rep_06/segment_0",
+      "REST/rep_07/segment_0",
+      "REST/rep_08/segment_0",
+      "REST/rep_09/segment_0",
+      "REST/rep_10/segment_0",
+      "REST/rep_11/segment_0",
+      "REST/rep_12/segment_0",
+      "REST/rep_13/segment_0",
+      "REST/rep_14/segment_0",
+      "REST/rep_15/segment_0",
       "WRIST_EXTENSION/rep_01/segment_0",
       "WRIST_EXTENSION/rep_02/segment_0",
       "WRIST_EXTENSION/rep_03/segment_0",
@@ -143,6 +162,11 @@
       "FIST/rep_18/segment_0",
       "FIST/rep_19/segment_0",
       "FIST/rep_20/segment_0",
+      "REST/rep_16/segment_0",
+      "REST/rep_17/segment_0",
+      "REST/rep_18/segment_0",
+      "REST/rep_19/segment_0",
+      "REST/rep_20/segment_0",
       "WRIST_EXTENSION/rep_16/segment_0",
       "WRIST_EXTENSION/rep_17/segment_0",
       "WRIST_EXTENSION/rep_18/segment_0",
@@ -160,6 +184,11 @@
       "FIST/rep_23/segment_0",
       "FIST/rep_24/segment_0",
       "FIST/rep_25/segment_0",
+      "REST/rep_21/segment_0",
+      "REST/rep_22/segment_0",
+      "REST/rep_23/segment_0",
+      "REST/rep_24/segment_0",
+      "REST/rep_25/segment_0",
       "WRIST_EXTENSION/rep_21/segment_0",
       "WRIST_EXTENSION/rep_22/segment_0",
       "WRIST_EXTENSION/rep_23/segment_0",
@@ -179,18 +208,24 @@
       "WRIST_EXTENSION",
       "WRIST_FLEXION"
     ],
+    "class_to_action": {
+      "FIST": "FIST",
+      "WRIST_EXTENSION": "WRIST_EXTENSION",
+      "WRIST_FLEXION": "WRIST_FLEXION",
+      "REST": "NO_ACTION"
+    },
     "min_confidence": 0.8,
     "min_activity_rms": 5.003498686702004,
-    "no_action_is_trained_class": false,
+    "rest_is_trained_class": true,
     "threshold_method": "half_minimum_per_movement_training_5th_percentile_rms",
     "thresholds_validated_on_rest": false,
-    "note": "Low activity or low confidence returns NO_ACTION. Without labeled rest, this is a provisional rejection rule, not learned or validated rest recognition."
+    "note": "Low activity or low confidence returns NO_ACTION. A learned REST prediction also returns NO_ACTION."
   },
   "training_arguments": {
     "data": null,
     "pyomyo_manifest": null,
     "repetition_data": "sample_data",
-    "mode": "SIGNED_200HZ",
+    "mode": "RAW",
     "validation_session": null,
     "test_session": null,
     "validation_reps": [
@@ -207,7 +242,7 @@
       24,
       25
     ],
-    "output": "build/emg-recorded-actions/model",
+    "output": "build/emg-recorded-rest/model",
     "epochs": 80,
     "batch_size": 32,
     "seed": 42,
@@ -215,62 +250,82 @@
     "synthetic": false
   },
   "seed": 42,
-  "epochs_run": 59,
+  "epochs_run": 64,
   "tensorflow_version": "2.20.0",
-  "model_bytes": 4928,
+  "model_bytes": 4976,
   "required_micro_ops": [
     "FullyConnected",
     "Softmax"
   ],
   "metrics": {
     "float_test": {
-      "accuracy": 0.9958448753462604,
+      "accuracy": 0.9968847352024922,
       "confusion_matrix_actual_rows_predicted_columns": [
         [
-          480,
+          479,
           0,
-          2
+          3,
+          0
         ],
         [
           0,
           481,
+          0,
           0
         ],
         [
-          2,
-          2,
-          477
+          0,
+          0,
+          478,
+          3
+        ],
+        [
+          0,
+          0,
+          0,
+          482
         ]
       ],
       "per_class_recall": {
-        "FIST": 0.995850622406639,
+        "FIST": 0.9937759336099585,
         "WRIST_EXTENSION": 1.0,
-        "WRIST_FLEXION": 0.9916839916839917
+        "WRIST_FLEXION": 0.9937629937629938,
+        "REST": 1.0
       }
     },
     "int8_test": {
-      "accuracy": 0.9958448753462604,
+      "accuracy": 0.9968847352024922,
       "confusion_matrix_actual_rows_predicted_columns": [
         [
-          480,
+          479,
           0,
-          2
+          3,
+          0
         ],
         [
           0,
           481,
+          0,
           0
         ],
         [
-          2,
-          2,
-          477
+          0,
+          0,
+          478,
+          3
+        ],
+        [
+          0,
+          0,
+          0,
+          482
         ]
       ],
       "per_class_recall": {
-        "FIST": 0.995850622406639,
+        "FIST": 0.9937759336099585,
         "WRIST_EXTENSION": 1.0,
-        "WRIST_FLEXION": 0.9916839916839917
+        "WRIST_FLEXION": 0.9937629937629938,
+        "REST": 1.0
       }
     },
     "float_int8_agreement": 1.0,
@@ -280,14 +335,23 @@
         [
           5,
           0,
+          0,
           0
         ],
         [
           0,
           5,
+          0,
           0
         ],
         [
+          0,
+          0,
+          5,
+          0
+        ],
+        [
+          0,
           0,
           0,
           5
@@ -296,7 +360,8 @@
       "per_class_recall": {
         "FIST": 1.0,
         "WRIST_EXTENSION": 1.0,
-        "WRIST_FLEXION": 1.0
+        "WRIST_FLEXION": 1.0,
+        "REST": 1.0
       },
       "aggregation": "mean_output_scores_over_complete_repetition",
       "repetitions": [
@@ -328,6 +393,36 @@
           "trial": "FIST/rep_25",
           "actual": "FIST",
           "predicted": "FIST",
+          "windows": 96
+        },
+        {
+          "trial": "REST/rep_21",
+          "actual": "REST",
+          "predicted": "REST",
+          "windows": 97
+        },
+        {
+          "trial": "REST/rep_22",
+          "actual": "REST",
+          "predicted": "REST",
+          "windows": 97
+        },
+        {
+          "trial": "REST/rep_23",
+          "actual": "REST",
+          "predicted": "REST",
+          "windows": 96
+        },
+        {
+          "trial": "REST/rep_24",
+          "actual": "REST",
+          "predicted": "REST",
+          "windows": 96
+        },
+        {
+          "trial": "REST/rep_25",
+          "actual": "REST",
+          "predicted": "REST",
           "windows": 96
         },
         {
@@ -393,17 +488,17 @@
       ]
     },
     "decision_test": {
-      "accuracy": 0.9958448753462604,
+      "accuracy": 0.9963655244029076,
       "confusion_matrix_actual_rows_predicted_columns": [
         [
-          0,
+          482,
           0,
           0,
           0
         ],
         [
-          0,
-          480,
+          1,
+          479,
           0,
           2
         ],
@@ -421,18 +516,35 @@
         ]
       ],
       "per_class_recall": {
-        "NO_ACTION": null,
-        "FIST": 0.995850622406639,
+        "NO_ACTION": 1.0,
+        "FIST": 0.9937759336099585,
         "WRIST_EXTENSION": 1.0,
         "WRIST_FLEXION": 0.9916839916839917
       },
-      "active_windows_rejected_as_no_action": 4,
-      "false_action_rate_on_labeled_rest": null
+      "false_action_rate_on_labeled_rest": 0.0,
+      "active_windows_rejected_as_no_action": 5
     }
   },
   "deployment_provenance": {
-    "source": "build/emg-recorded-actions/model",
-    "acquisition_confirmation": "User confirmed RAW on 2026-11-12. Training used the equivalent SIGNED_200HZ feature transform; weights are unchanged.",
-    "model_sha256": "f13eaba00901a30369a77b2f4b12fa216b369fc83e6f782fd432772ed699df18"
+    "source": "build/emg-recorded-rest/model",
+    "recordings": [
+      {
+        "file": "sample_data/fist.csv",
+        "sha256": "8e086f0285ef6ecfedbf975ee953c2bebe969ff0ed2bfe1edef8683d6f5a00a0"
+      },
+      {
+        "file": "sample_data/rest.csv",
+        "sha256": "93551d42ab55bd92581238de901e76d188229b0ea04eb844fe4bed0f16ba73f5"
+      },
+      {
+        "file": "sample_data/wrist_extension.csv",
+        "sha256": "b3a9305a94040f4c15f211dde9f9a172f9d996feb20aa6bff8e9aab671a8eb8c"
+      },
+      {
+        "file": "sample_data/wrist_flexion.csv",
+        "sha256": "6f910ad3b8a2e32a30871455311dea41e2fa8689162dd23154d298858f1aabda"
+      }
+    ],
+    "model_sha256": "ac3548b9828347cdc00d44a2eaf82419c4752750c4a58dd105009f54670d6639"
   }
 }

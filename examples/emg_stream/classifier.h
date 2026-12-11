@@ -19,7 +19,7 @@ class Classifier {
   Classifier& operator=(const Classifier&) = delete;
   ~Classifier() { if (interpreter_) interpreter_->~MicroInterpreter(); }
   bool Init();
-  bool Predict(const int8_t window[kWindow][8], Prediction* result);
+  bool Predict(const int8_t (&window)[kEmgWindowSamples][8], Prediction* result);
   void ResetDecision() { stability_.Reset(); }
   size_t arena_used_bytes() const { return interpreter_ ? interpreter_->arena_used_bytes() : 0; }
  private:

@@ -14,7 +14,7 @@ MOVEMENTS = ("FIST", "WRIST_EXTENSION", "WRIST_FLEXION")
 REST_NAMES = {"REST", "NONE", "NO_ACTION", "IDLE", "RELAXED"}
 
 
-def read_repetitions(directory, mode="SIGNED_200HZ"):
+def read_repetitions(directory, mode="SIGNED_200HZ", *, include_rest=True):
     """Treat each rep as one recording; never infer rest labels from amplitude."""
     profile = get_profile(mode)
     paths = sorted(Path(directory).glob("*.csv"))
@@ -23,7 +23,7 @@ def read_repetitions(directory, mode="SIGNED_200HZ"):
     groups = defaultdict(list)
     sources = []
     for path in paths:
-        sources.append({"file": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+        used = False
         with path.open(newline="") as source:
             reader = csv.DictReader(source)
             missing = set(PYOMYO_COLUMNS + ("Timestamp", "movement", "rep", "sample")) - set(reader.fieldnames or ())
@@ -33,9 +33,11 @@ def read_repetitions(directory, mode="SIGNED_200HZ"):
                 try:
                     movement = row["movement"].strip().upper()
                     if movement in REST_NAMES:
-                        movement = "NO_ACTION"
-                    if movement not in MOVEMENTS + ("NO_ACTION",):
+                        movement = "REST"
+                    if movement not in MOVEMENTS + ("REST",):
                         raise ValueError(f"unrecognized movement {movement!r}")
+                    if movement == "REST" and not include_rest:
+                        continue
                     rep, sample = int(row["rep"]), int(row["sample"])
                     timestamp = float(row["Timestamp"])
                     if rep < 1 or sample < 0 or not np.isfinite(timestamp):
@@ -47,12 +49,15 @@ def read_repetitions(directory, mode="SIGNED_200HZ"):
                         if sample <= previous[0] or timestamp < previous[1]:
                             raise ValueError("samples must increase and timestamps must not go backwards within a rep")
                     groups[key].append((sample, timestamp, values))
+                    used = True
                 except (ValueError, TypeError, AttributeError) as error:
                     raise ValueError(f"{path}:{line}: {error}") from error
+        if used:
+            sources.append({"file": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
     observed = {movement for movement, _ in groups}
     if not set(MOVEMENTS).issubset(observed):
         raise ValueError(f"Missing movements: {sorted(set(MOVEMENTS) - observed)}")
-    labels = (("NO_ACTION",) if "NO_ACTION" in observed else ()) + MOVEMENTS
+    labels = MOVEMENTS + (("REST",) if "REST" in observed else ())
     trials, audit = [], []
     for (movement, rep), rows in sorted(groups.items()):
         indices = np.asarray([row[0] for row in rows], dtype=np.int64)
@@ -80,7 +85,7 @@ def read_repetitions(directory, mode="SIGNED_200HZ"):
             "saturation_fraction": float(np.mean((samples == profile.minimum) | (samples == profile.maximum))),
         })
     return trials, labels, {"sources": sources, "repetitions": audit,
-                           "has_labeled_no_action": "NO_ACTION" in observed}
+                           "has_labeled_rest": "REST" in observed}
 
 
 def split_repetitions(trials, validation_reps, test_reps):

@@ -102,8 +102,18 @@ int main() {
 
   StabilityFilter stable;
   CHECK(stable.Update(1) == 0 && stable.Update(1) == 0 && stable.Update(1) == 1);
-  CHECK(stable.Update(2) == 0 && stable.Update(2) == 0 && stable.Update(2) == 2);
+  // A brief different gesture must not cause a stop/start twitch.
+  CHECK(stable.Update(2) == 1 && stable.Update(2) == 1);
+  CHECK(stable.Update(1) == 1);  // Break the candidate's streak.
+  CHECK(stable.Update(2) == 1 && stable.Update(2) == 1 && stable.Update(2) == 2);
+  CHECK(stable.Update(3) == 2 && stable.Update(1) == 2 && stable.Update(3) == 2);
+  CHECK(stable.Update(3) == 2 && stable.Update(3) == 3);
+  for (int i = 0; i < 1000; ++i) CHECK(stable.Update(3) == 3);
+  // Rest/rejected predictions and transport resets discard all history.
   CHECK(stable.Update(0) == 0 && stable.Update(2) == 0);
-  stable.Reset(); CHECK(stable.Update(2) == 0);
+  CHECK(stable.Update(0) == 0);
+  CHECK(stable.Update(2) == 0 && stable.Update(2) == 0 && stable.Update(2) == 2);
+  stable.Reset();
+  CHECK(stable.Update(2) == 0 && stable.Update(2) == 0 && stable.Update(2) == 2);
   std::puts("Transport, recovery, window cadence, wraparound, queue overflow and stability passed");
 }

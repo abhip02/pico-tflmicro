@@ -688,6 +688,7 @@ target_sources(pico-tflmicro
 if(TFLM_BUILD_HOST)
   include(cmake/host.cmake)
   add_subdirectory("examples/emg_stream")
+  add_subdirectory("examples/emg_robot5")
   return()
 endif()
 
@@ -836,3 +837,5 @@ add_subdirectory("tests/static_vector_test")
 add_subdirectory("tests/testing_helpers_test")
 add_subdirectory("tests/testing_util_test")
 
+
+add_subdirectory("examples/emg_robot5")

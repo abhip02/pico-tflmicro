@@ -1,0 +1,35 @@
+{
+  "source_commit": "d641ea2ffcc2180b5f63bb9b65b44f9c436350d0",
+  "model_source_commit": "d517d32b7817b7797317fcff3c6efd2c9ddac52d",
+  "model_backbone_sha256": "31b4d931795718ccbed8bc6f3a7e10cdabaf61580382876239a5e3f51f6b478e",
+  "model_outputs": [
+    "STOP",
+    "FWD",
+    "REV",
+    "LEFT",
+    "RIGHT"
+  ],
+  "default_firmware": "emg_robot5_imu_ascii.uf2",
+  "hardware_verification": {
+    "imu": "USB boot, 50 Hz IMU reception, and stopped PWM verified before wearer calibration",
+    "intensity": "USB boot, live EMG reception and stopped PWM verified before wearer calibration"
+  },
+  "artifacts": {
+    "emg_robot5_imu_ascii.uf2": {
+      "bytes": 525312,
+      "sha256": "e4d3bbcb35c3a16dc56c561ec1acbbeea33de5bed0de050f41ef78faf8827eec"
+    },
+    "emg_robot5_imu_ascii.elf": {
+      "bytes": 633796,
+      "sha256": "efb1d79fea60d3d2125e76cce2adb80f76903b308dc088a46b112c744074e47e"
+    },
+    "emg_robot5_intensity_ascii.uf2": {
+      "bytes": 516608,
+      "sha256": "44c1b65a46e93c035bed0fdd73cf26d1cabb249d5dffbb9e0cb918a2bb4a01f8"
+    },
+    "emg_robot5_intensity_ascii.elf": {
+      "bytes": 628660,
+      "sha256": "65049dad7485e89b0b22200d7c5d7b2c97e98154c2bda8f0c9fae33ae275190f"
+    }
+  }
+}

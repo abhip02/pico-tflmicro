@@ -97,10 +97,79 @@ static void rb_copy(int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS]) {
   }
 }
 
-/* Zero-division DC removal + 4-ch front-end -> TFLite Micro int8 backbone -> [12][8] embed */
+/* Zero-conv 8-stat ring extractor: [52][8] int8 -> [8 stats][8 pods] int8 (scale=1/64, zp=0) */
+static bool run_zeroconv_stats(const int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS],
+                               int flip,
+                               int8_t out_c8_p8[EMG_EMBED_DIM]) {
+  int16_t x_dc[EMG_WINDOW_SAMPLES][EMG_CHANNELS];
+  for (int p = 0; p < EMG_CHANNELS; ++p) {
+    int sp = flip ? ((8 - p) & 7) : p;
+    int32_t sum = 0;
+    for (int t = 0; t < EMG_WINDOW_SAMPLES; ++t) sum += win[t][sp];
+    int32_t mean = (sum * 630 + 16384) >> 15;
+    for (int t = 0; t < EMG_WINDOW_SAMPLES; ++t) x_dc[t][p] = static_cast<int16_t>(win[t][sp] - mean);
+  }
+
+  float s_mav[EMG_CHANNELS] = {}, s_sq0[EMG_CHANNELS] = {}, s_pk1[EMG_CHANNELS] = {};
+  float s_rel_m[EMG_CHANNELS] = {}, s_rel_p[EMG_CHANNELS] = {};
+  float s_wl[EMG_CHANNELS] = {}, s_sq3[EMG_CHANNELS] = {}, s_pk3[EMG_CHANNELS] = {};
+  for (int p = 0; p < EMG_CHANNELS; ++p) s_rel_p[p] = -1e9f;
+
+  for (int t = 0; t < EMG_WINDOW_SAMPLES; ++t) {
+    int32_t av[EMG_CHANNELS], sum_av = 0;
+    for (int p = 0; p < EMG_CHANNELS; ++p) {
+      int32_t v = x_dc[t][p];
+      av[p] = v < 0 ? -v : v;
+      sum_av += av[p];
+    }
+    const float rmean = static_cast<float>(sum_av >> 3) * (1.0f / 128.0f);
+    for (int p = 0; p < EMG_CHANNELS; ++p) {
+      float c0 = static_cast<float>(x_dc[t][p]) * (1.0f / 128.0f);
+      float c1 = static_cast<float>(av[p]) * (1.0f / 128.0f);
+      float c2 = c1 - rmean;
+      float c3 = 0.0f;
+      if (t > 0) {
+        int32_t dv = x_dc[t][p] - x_dc[t - 1][p];
+        c3 = static_cast<float>(dv < 0 ? -dv : dv) * (1.0f / 256.0f);
+      }
+      s_mav[p] += c1;
+      s_sq0[p] += c0 * c0;
+      if (c1 > s_pk1[p]) s_pk1[p] = c1;
+      s_rel_m[p] += c2;
+      if (c2 > s_rel_p[p]) s_rel_p[p] = c2;
+      s_wl[p] += c3;
+      s_sq3[p] += c3 * c3;
+      if (c3 > s_pk3[p]) s_pk3[p] = c3;
+    }
+  }
+
+  const float inv52 = 1.0f / 52.0f;
+  for (int p = 0; p < EMG_CHANNELS; ++p) {
+    float vals[8] = {
+      s_mav[p] * inv52,
+      sqrtf(s_sq0[p] * inv52 + 1e-6f),
+      s_pk1[p],
+      s_rel_m[p] * inv52,
+      s_rel_p[p],
+      s_wl[p] * inv52,
+      sqrtf(s_sq3[p] * inv52 + 1e-6f),
+      s_pk3[p]
+    };
+    for (int c = 0; c < 8; ++c) {
+      int32_t q = static_cast<int32_t>(floorf(vals[c] * 64.0f + 0.5f));
+      if (q < -128) q = -128;
+      if (q > 127) q = 127;
+      out_c8_p8[c * EMG_CHANNELS + p] = static_cast<int8_t>(q);
+    }
+  }
+  return true;
+}
+
+/* Zero-division DC removal + 4-ch front-end -> TFLite Micro int8 backbone (or zero-conv) -> [C][8] */
 static bool run_backbone(const int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS],
                          int flip,
                          int8_t out_c12_p8[EMG_EMBED_DIM]) {
+  if (!g.interp) return run_zeroconv_stats(win, flip, out_c12_p8);
   int16_t x_dc[EMG_WINDOW_SAMPLES][EMG_CHANNELS];
   for (int p = 0; p < EMG_CHANNELS; ++p) {
     int sp = flip ? ((8 - p) & 7) : p;
@@ -306,34 +375,43 @@ static void fill_ui(EmgOutput* out, EmgBeep beep, uint8_t cmd = 0) {
 extern "C" {
 
 bool emg_init(const EmgModelSpec* model, EmgOutput* initial_ui) {
-  if (!model || !model->tflite_data) return false;
-  const tflite::Model* m = tflite::GetModel(model->tflite_data);
-  if (!m || m->version() != TFLITE_SCHEMA_VERSION) return false;
+  if (!model) return false;
+  if (model->tflite_data && model->tflite_len > 0) {
+    const tflite::Model* m = tflite::GetModel(model->tflite_data);
+    if (!m || m->version() != TFLITE_SCHEMA_VERSION) return false;
 
-  new (&g.resolver) tflite::MicroMutableOpResolver<7>();
-  if (g.resolver.AddAdd() != kTfLiteOk ||
-      g.resolver.AddAveragePool2D() != kTfLiteOk ||
-      g.resolver.AddConcatenation() != kTfLiteOk ||
-      g.resolver.AddConv2D() != kTfLiteOk ||
-      g.resolver.AddDepthwiseConv2D() != kTfLiteOk ||
-      g.resolver.AddPad() != kTfLiteOk ||
-      g.resolver.AddStridedSlice() != kTfLiteOk) {
-    return false;
+    new (&g.resolver) tflite::MicroMutableOpResolver<7>();
+    if (g.resolver.AddAdd() != kTfLiteOk ||
+        g.resolver.AddAveragePool2D() != kTfLiteOk ||
+        g.resolver.AddConcatenation() != kTfLiteOk ||
+        g.resolver.AddConv2D() != kTfLiteOk ||
+        g.resolver.AddDepthwiseConv2D() != kTfLiteOk ||
+        g.resolver.AddPad() != kTfLiteOk ||
+        g.resolver.AddStridedSlice() != kTfLiteOk) {
+      return false;
+    }
+
+    g.interp = new (g.interp_buf)
+        tflite::MicroInterpreter(m, g.resolver, g.arena, sizeof(g.arena));
+    if (g.interp->AllocateTensors() != kTfLiteOk) return false;
+
+    g.in_scale = g.interp->input(0)->params.scale;
+    g.in_zp = g.interp->input(0)->params.zero_point;
+    g.out_scale = g.interp->output(0)->params.scale;
+    g.out_zp = g.interp->output(0)->params.zero_point;
+    g.q_mult_128 = static_cast<int32_t>(floorf(65536.0f / (128.0f * g.in_scale) + 0.5f));
+    g.q_mult_256 = static_cast<int32_t>(floorf(65536.0f / (256.0f * g.in_scale) + 0.5f));
+    g.embed_ch = g.interp->output(0)->dims->data[3];
+    g.embed_dim = g.embed_ch * EMG_CHANNELS;
+    if (g.embed_dim <= 0 || g.embed_dim > EMG_EMBED_DIM) return false;
+  } else {
+    /* Zero-conv mode (ZeroConv_Stats_5k): 0 B TFLM arena, 8 stats x 8 pods = 64-d */
+    g.interp = nullptr;
+    g.out_scale = 1.0f / 64.0f;
+    g.out_zp = 0;
+    g.embed_ch = 8;
+    g.embed_dim = 64;
   }
-
-  g.interp = new (g.interp_buf)
-      tflite::MicroInterpreter(m, g.resolver, g.arena, sizeof(g.arena));
-  if (g.interp->AllocateTensors() != kTfLiteOk) return false;
-
-  g.in_scale = g.interp->input(0)->params.scale;
-  g.in_zp = g.interp->input(0)->params.zero_point;
-  g.out_scale = g.interp->output(0)->params.scale;
-  g.out_zp = g.interp->output(0)->params.zero_point;
-  g.q_mult_128 = static_cast<int32_t>(floorf(65536.0f / (128.0f * g.in_scale) + 0.5f));
-  g.q_mult_256 = static_cast<int32_t>(floorf(65536.0f / (256.0f * g.in_scale) + 0.5f));
-  g.embed_ch = g.interp->output(0)->dims->data[3];
-  g.embed_dim = g.embed_ch * EMG_CHANNELS;
-  if (g.embed_dim <= 0 || g.embed_dim > EMG_EMBED_DIM) return false;
 
   g.model = *model;
   g.state = EMG_STATE_WAIT_START;

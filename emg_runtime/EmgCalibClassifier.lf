@@ -17,12 +17,15 @@ preamble {=
   #include <stdbool.h>
   #include <string.h>
   #include "emg_classifier.h"
-  #ifndef EMG_USE_7CLASS
-  #include "emg_robot5_model_data.h"
-  #define EMG_MODEL_SPEC() emg_robot5_model_spec()
-  #else
+  #if defined(EMG_USE_ZEROCONV)
+  #include "emg_zeroconv5_model_data.h"
+  #define EMG_MODEL_SPEC() emg_zeroconv5_model_spec()
+  #elif defined(EMG_USE_7CLASS)
   #include "emg_full7_model_data.h"
   #define EMG_MODEL_SPEC() emg_full7_model_spec()
+  #else
+  #include "emg_robot5_model_data.h"
+  #define EMG_MODEL_SPEC() emg_robot5_model_spec()
   #endif
 
   typedef struct { int8_t ch[8]; } emg_sample_t;

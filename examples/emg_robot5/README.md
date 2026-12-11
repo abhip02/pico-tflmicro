@@ -51,8 +51,39 @@ an optional leading sample counter. For example:
 ```
 
 The optional counter is shown in the terminal. Counter gaps are accepted.
-The receiver's `A,counter,x,y,z` accelerometer frames are skipped. Unrecognized
-frames are counted as `ignored_frames`. Only valid EMG refreshes the timeout.
+Standard Robot5 builds skip the receiver's `A,counter,x,y,z` accelerometer
+frames. Unrecognized frames are counted as `ignored_frames`. Only valid EMG
+refreshes the EMG timeout.
+
+## Experimental arm position interlock
+
+Build `emg_robot5_imu_ascii` explicitly with the Pololu Pico SDK configuration
+to try this on a separate firmware image. The target retains Robot5 gesture,
+OLED and squeeze intensity behavior. It also requires the receiver's
+`A,counter,x,y,z` frames at the same UART baud. These carry a sample counter
+and three signed 16-bit Myo acceleration values, nominally 2,048 counts per g.
+
+1. At **ARM POSE 1/2**, let your arm hang down by your side. Press **Button A**
+   and hold still until the screen advances.
+2. At **ARM POSE 2/2**, hold the arm that wears the Myo in your normal raised
+   driving posture. Press **Button A** and hold still. If the screen repeats
+   the raised prompt, use a posture with a more distinct forearm angle.
+3. Record the five EMG poses as usual. When you operate the robot, lowering
+   your arm pauses all motor output. Raising it again requires five fresh
+   raised IMU readings and a fresh three-prediction movement confirmation.
+
+The motor timer also clears PWM if the IMU reading expires at 150 ms. A
+malformed accelerometer record or an orientation outside the raised range
+blocks motor output when processed. New movement decisions wait for the UART
+queue to drain so a pending arm-down frame can cancel the decision. The screen
+shows **ARM LOCK** during the pause. In the terminal's `imu,status=` line,
+`armed=0` means the gate is locked and `fresh=0` means the IMU reading is stale.
+
+The interlock compares the forearm's angle relative to gravity. Raising or
+lowering the hand at the same forearm angle cannot distinguish the two
+postures. Repeat pose capture after moving the armband on your arm. The
+accelerometer scale and the pose thresholds still need verification on the
+actual receiver and wearer.
 
 ## Forward speed from squeeze intensity
 

@@ -16,6 +16,7 @@ template <size_t Capacity> class RxQueue {
     *byte = entries_[read_]; read_ = (read_ + 1) % Capacity; --size_; return true;
   }
   void Clear() { read_ = write_ = size_ = 0; }
+  bool Empty() const { return size_ == 0; }
  private:
   RxByte entries_[Capacity] = {};
   size_t read_ = 0, write_ = 0, size_ = 0;

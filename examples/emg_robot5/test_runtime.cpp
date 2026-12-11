@@ -53,6 +53,21 @@ int main() {
     if (out.probabilities[i] > out.probabilities[best]) best = i;
   }
   CHECK(std::fabs(total - 1) < 1e-5f && out.command == best);
+  CHECK(out.fist_intensity_valid);
+  auto predict_amplitude = [&](int amplitude) {
+    emg_reset_stream(&out);
+    for (int i = 0; i < EMG_WINDOW_SAMPLES; ++i) {
+      for (int8_t& channel : sample) channel = 10 + (i % 2 ? amplitude : -amplitude);
+      emg_on_sample_with_preview(sample, &out);
+    }
+    CHECK(out.prediction_valid && out.fist_intensity_valid);
+    CHECK(std::fabs(out.activity_rms - amplitude) < .01f);
+    return out.fist_intensity;
+  };
+  CHECK(predict_amplitude(0) == 0);
+  const float medium = predict_amplitude(5);
+  CHECK(medium > 0 && medium < 1);
+  CHECK(predict_amplitude(24) == 1);
   emg_on_button_a(&out);
   CHECK(out.state == EMG_STATE_WAIT_START && out.command == 0 && !out.prediction_valid);
   // Invalid descriptors must not leave a previously initialized runtime driving.

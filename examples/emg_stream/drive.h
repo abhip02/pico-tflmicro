@@ -8,6 +8,7 @@ enum class DriveMode { kStopped, kStraight, kLeft, kRight, kReverse };
 
 // Signed motor power, like my-3pi/src/lib/Motors.lf: -1 reverse, +1 forward.
 constexpr float kDrivePower = 0.1f;
+constexpr float kMaxForwardPower = 0.2f;
 constexpr float kTurnPower = 0.1f;
 struct WheelPowers { float left, right; };
 
@@ -42,11 +43,13 @@ inline const char* DriveModeName(DriveMode mode) {
 class Motors {
  public:
   void Init(bool enabled);
-  void SetMode(DriveMode mode);
+  void SetMode(DriveMode mode, float forward_power = kDrivePower);
   DriveMode mode() const { return mode_; }
+  float duty() const { return duty_; }
  private:
   bool enabled_ = false;
   DriveMode mode_ = DriveMode::kStopped;
+  float duty_ = 0;
 };
 }  // namespace emg_stream
 #endif

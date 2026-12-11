@@ -22,6 +22,7 @@ void SetPower(float power, unsigned direction, unsigned speed) {
 void Motors::Init(bool enabled) {
   enabled_ = enabled;
   mode_ = DriveMode::kStopped;
+  duty_ = 0;
   for (const unsigned pin : {kRightDirection, kLeftDirection, kRightSpeed, kLeftSpeed}) {
     gpio_init(pin); gpio_put(pin, 0); gpio_set_dir(pin, GPIO_OUT);
   }
@@ -38,11 +39,19 @@ void Motors::Init(bool enabled) {
   pwm_set_enabled(slice, true);
 }
 
-void Motors::SetMode(DriveMode mode) {
-  if (!enabled_ || mode == mode_) return;
-  const WheelPowers power = PowersForMode(mode);
+void Motors::SetMode(DriveMode mode, float forward_power) {
+  if (!enabled_) return;
+  WheelPowers power = PowersForMode(mode);
+  if (mode == DriveMode::kStraight) {
+    const float forward = std::isfinite(forward_power) ?
+        std::fmin(std::fmax(forward_power, 0.0f), kMaxForwardPower) : 0;
+    power = {forward, forward};
+  }
+  const float duty = std::fabs(power.left);
+  if (mode == mode_ && duty == duty_) return;
   SetPower(power.left, kLeftDirection, kLeftSpeed);
   SetPower(power.right, kRightDirection, kRightSpeed);
   mode_ = mode;
+  duty_ = duty;
 }
 }  // namespace emg_stream

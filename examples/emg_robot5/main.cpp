@@ -33,7 +33,8 @@ EmgOutput output{};
 uint32_t predictions = 0;
 bool model_ok = false;
 
-bool Drive(emg_stream::DriveMode mode, uint32_t source_us = 0) {
+bool Drive(emg_stream::DriveMode mode, uint32_t source_us = 0,
+           float forward_power = emg_stream::kDrivePower) {
   const uint32_t saved = save_and_disable_interrupts();
   if (mode != emg_stream::DriveMode::kStopped &&
       (motor_cutoff || static_cast<uint32_t>(time_us_32() - source_us) >= emg_stream::kStaleUs)) {
@@ -43,7 +44,7 @@ bool Drive(emg_stream::DriveMode mode, uint32_t source_us = 0) {
   auto previous = motors.mode();
   if (mode == emg_stream::DriveMode::kStopped) motor_deadline.Disarm();
   else motor_deadline.Arm(source_us);
-  motors.SetMode(mode);
+  motors.SetMode(mode, forward_power);
   const auto current = motors.mode();
   restore_interrupts(saved);
   if (current != previous && stdio_usb_connected())
@@ -117,11 +118,12 @@ void Command(bool stop) {
 void LogPrediction(uint32_t elapsed) {
   if (!stdio_usb_connected()) return;
   const auto label = output.predicted_class;
-  printf("prediction,%lu,%lu,%lu,%s,%.4f,0,%s,%s,%lu",
+  printf("prediction,%lu,%lu,%lu,%s,%.4f,%.3f,%s,%s,%lu",
          static_cast<unsigned long>(predictions),
          static_cast<unsigned long>(to_ms_since_boot(get_absolute_time())),
          static_cast<unsigned long>(input.last_sequence()), robot5::kLabels[label],
          static_cast<double>(output.probabilities[label]),
+         static_cast<double>(output.activity_rms),
          robot5::kLabels[output.command], robot5::kLabels[control.command()],
          static_cast<unsigned long>(elapsed));
   for (int c = 0; c < robot5::kClasses; ++c) printf(",%.4f", static_cast<double>(output.probabilities[c]));
@@ -195,10 +197,14 @@ int main() {
       if (output.inference_failed) { Reset("inference_failed"); continue; }
       if (output.prediction_valid) {
         if (elapsed >= EMG_LIVE_STRIDE * 5000) ++overruns;
-        if (output.state == EMG_STATE_DRIVING &&
-            (rx_fault || motor_cutoff || !input.Fresh(time_us_32()) ||
-             !Drive(control.Update(output, byte.received_us), byte.received_us))) {
-          Reset("result_expired"); continue;
+        if (output.state == EMG_STATE_DRIVING) {
+          if (rx_fault || motor_cutoff || !input.Fresh(time_us_32())) {
+            Reset("result_expired"); continue;
+          }
+          const auto mode = control.Update(output, byte.received_us);
+          if (!Drive(mode, byte.received_us, control.forward_power())) {
+            Reset("result_expired"); continue;
+          }
         }
         ++predictions; LogPrediction(elapsed);
       } else {
@@ -223,7 +229,7 @@ int main() {
       const char* state = !model_ok ? "MODEL_FAILED" : !input.Fresh(now) ? "WAITING" :
           output.state == EMG_STATE_DRIVING ? "RUNNING" :
           output.state == EMG_STATE_RECORDING ? "CALIBRATING" : "PREVIEW";
-      if (usb) printf("status,state=%s,calibration_state=%d,bytes=%lu,bytes_s=%.1f,samples=%lu,predictions=%lu,ignored_frames=%lu,rx_overflows=%lu,uart_errors=%lu,old_bytes=%lu,overruns=%lu,drive_mode=%s\n",
+      if (usb) printf("status,state=%s,calibration_state=%d,bytes=%lu,bytes_s=%.1f,samples=%lu,predictions=%lu,ignored_frames=%lu,rx_overflows=%lu,uart_errors=%lu,old_bytes=%lu,overruns=%lu,drive_mode=%s,duty_pct=%.1f\n",
           state,
           static_cast<int>(output.state), static_cast<unsigned long>(bytes),
           (bytes - previous_bytes) * 1000000.0 / interval,
@@ -231,7 +237,7 @@ int main() {
           static_cast<unsigned long>(input.stats().ignored),
           static_cast<unsigned long>(rx_overflows), static_cast<unsigned long>(uart_errors),
           static_cast<unsigned long>(old_bytes), static_cast<unsigned long>(overruns),
-          emg_stream::DriveModeName(motors.mode()));
+          emg_stream::DriveModeName(motors.mode()), 100.0 * motors.duty());
       previous_bytes = bytes;
     }
     tight_loop_contents();

@@ -59,6 +59,8 @@ struct Runtime {
   int8_t emb_f0[kMaxCalibWins][EMG_EMBED_DIM];
   int8_t emb_f1[kMaxCalibWins][EMG_EMBED_DIM];
   uint8_t labels[kMaxCalibWins];
+  float calibration_rms[kMaxCalibWins];
+  float rest_rms = 0, fist_rms = 0;
 
   /* Learned D16 orientation + LDA final layer weights */
   int flip = 0, shift = 0, half_pod = 0;
@@ -103,15 +105,22 @@ static void rb_copy(int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS]) {
 /* Zero-division DC removal + 4-ch front-end -> TFLite Micro int8 backbone -> [12][8] embed */
 static bool run_backbone(const int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS],
                          int flip,
-                         int8_t out_c12_p8[EMG_EMBED_DIM]) {
+                         int8_t out_c12_p8[EMG_EMBED_DIM],
+                         float* activity_rms = nullptr) {
   int16_t x_dc[EMG_WINDOW_SAMPLES][EMG_CHANNELS];
+  int32_t energy = 0;
   for (int p = 0; p < EMG_CHANNELS; ++p) {
     int sp = flip ? ((8 - p) & 7) : p;
     int32_t sum = 0;
     for (int t = 0; t < EMG_WINDOW_SAMPLES; ++t) sum += win[t][sp];
     int32_t mean = (sum * 630 + 16384) >> 15; /* signed ASRS on Cortex-M0+ */
-    for (int t = 0; t < EMG_WINDOW_SAMPLES; ++t) x_dc[t][p] = static_cast<int16_t>(win[t][sp] - mean);
+    for (int t = 0; t < EMG_WINDOW_SAMPLES; ++t) {
+      const int centered = win[t][sp] - mean;
+      x_dc[t][p] = static_cast<int16_t>(centered);
+      if (activity_rms) energy += centered * centered;
+    }
   }
+  if (activity_rms) *activity_rms = sqrtf(energy / static_cast<float>(EMG_WINDOW_SAMPLES * EMG_CHANNELS));
 
   int8_t* dst = g.interp->input(0)->data.int8;
   const float inv_s = 1.0f / g.in_scale;
@@ -315,6 +324,25 @@ static void fill_ui(EmgOutput* out, EmgBeep beep, uint8_t cmd = 0) {
   }
 }
 
+static void fit_fist_intensity() {
+  g.rest_rms = g.fist_rms = 0;
+  // Only the Robot5 head labels STOP as 0 and forward FIST as 1.
+  if (g.model.num_classes != 5 || strcmp(g.model.class_names[0], "STOP") ||
+      strcmp(g.model.class_names[1], "FIST (FWD)")) return;
+  float total[2] = {};
+  unsigned count[2] = {};
+  for (int i = 0; i < g.calib_count; ++i) {
+    const unsigned label = g.labels[i];
+    if (label >= 2) continue;
+    total[label] += g.calibration_rms[i];
+    ++count[label];
+  }
+  if (count[0] && count[1]) {
+    g.rest_rms = total[0] / count[0];
+    g.fist_rms = total[1] / count[1];
+  }
+}
+
 }  // namespace
 
 extern "C" {
@@ -435,6 +463,7 @@ bool emg_finish_calibration(EmgOutput* out) {
     out->inference_failed = true;
     return false;
   }
+  fit_fist_intensity();
   g.state = EMG_STATE_DRIVING;
   g.rb_head = g.rb_filled = g.rb_since = 0;
   fill_ui(out, EMG_BEEP_READY);
@@ -458,7 +487,7 @@ static bool on_sample(const int8_t sample[EMG_CHANNELS], EmgOutput* out, bool pr
         ((g.rec_samples - kCalibSkip) % calibration_stride == 0) && g.calib_count < kMaxCalibWins) {
       int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS];
       rb_copy(win);
-      if (run_backbone(win, 0, g.emb_f0[g.calib_count]) &&
+      if (run_backbone(win, 0, g.emb_f0[g.calib_count], &g.calibration_rms[g.calib_count]) &&
           run_backbone(win, 1, g.emb_f1[g.calib_count])) {
         g.labels[g.calib_count++] = static_cast<uint8_t>(g.motion);
       } else {
@@ -486,7 +515,8 @@ static bool on_sample(const int8_t sample[EMG_CHANNELS], EmgOutput* out, bool pr
   if (ready && inference) {
     int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS], emb[EMG_EMBED_DIM];
     rb_copy(win);
-    if (!run_backbone(win, calibrated ? g.flip : 0, emb)) {
+    float activity_rms = 0;
+    if (!run_backbone(win, calibrated ? g.flip : 0, emb, &activity_rms)) {
       emg_reset_stream(out);
       out->inference_failed = true;
       return true;
@@ -516,6 +546,12 @@ static bool on_sample(const int8_t sample[EMG_CHANNELS], EmgOutput* out, bool pr
     }
     fill_ui(out, EMG_BEEP_NONE, best);
     out->predicted_class = best;
+    out->activity_rms = activity_rms;
+    const float amplitude_span = g.fist_rms - g.rest_rms;
+    if (calibrated && amplitude_span >= 2.0f) {
+      out->fist_intensity_valid = true;
+      out->fist_intensity = fminf(1.0f, fmaxf(0.0f, (activity_rms - g.rest_rms) / amplitude_span));
+    }
     float total = 0;
     for (int c = 0; c < g.model.num_classes; ++c) {
       out->probabilities[c] = expf(logits[c] - mx);

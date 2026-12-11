@@ -59,6 +59,9 @@ typedef struct {
   uint16_t samples_remaining;
   bool prediction_valid;
   bool inference_failed;
+  bool fist_intensity_valid;
+  float activity_rms;    /* RMS across all DC-centered samples and channels. */
+  float fist_intensity;  /* Calibrated STOP-to-FIST amplitude, clamped to [0, 1]. */
   uint8_t num_classes;
   float probabilities[EMG_MAX_CLASSES]; /* Softmax of the head logits. */
   EmgBeep beep;

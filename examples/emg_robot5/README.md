@@ -54,6 +54,19 @@ The optional counter is shown in the terminal. Counter gaps are accepted.
 The receiver's `A,counter,x,y,z` accelerometer frames are skipped. Unrecognized
 frames are counted as `ignored_frames`. Only valid EMG refreshes the timeout.
 
+## Forward speed from squeeze intensity
+
+During calibration, relax your hand for STOP and make a firm, comfortable
+squeeze for FIST. These recordings set the endpoints for the RMS amplitude
+of the eight EMG channels after removing their offsets. A confirmed FIST
+scales forward duty from 10% to 20%. The robot smooths
+duty over successive predictions. If the recorded amplitudes are too close
+or you use the pretrained model, forward uses the fixed 10% duty.
+
+The terminal shows `rms` with the prediction and `duty_pct` in the status line.
+Reverse and turns use fixed duty. STOP and stream timeouts still clear PWM.
+Actual speed at low duty depends on the motor and surface.
+
 ## See all five scores live
 
 Use the existing serial environment:
@@ -119,8 +132,8 @@ the logger only; it does not stop the robot. Use `s` before leaving a driving
 session. The robot can continue using the UART stream without a USB monitor.
 
 Every received prediction is saved to `build/emg-live/<timestamp>/predictions.csv`
-and all USB text to `console.log`. The CSV keeps compatibility columns for older
-firmware; `activity` is zero/unused for robot5, which uses its own preprocessing.
+and all USB text to `console.log`. For Robot5, the `activity` column records the
+EMG window RMS used to estimate squeeze intensity.
 
 ## Verification
 

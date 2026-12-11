@@ -31,8 +31,14 @@ int main() {
   CHECK(!Drive(DriveMode::kStraight, 0));  // Old result cannot refresh its lease.
   CHECK(Drive(DriveMode::kStraight, test_hal::now));
   CHECK(!test_hal::levels[10] && !test_hal::levels[11]);
+  CHECK(test_hal::duty[14] == 409 && test_hal::duty[15] == 409);
+  CHECK(Drive(DriveMode::kStraight, test_hal::now, 0.15f));
+  CHECK(test_hal::duty[14] == 614 && test_hal::duty[15] == 614);
+  CHECK(Drive(DriveMode::kStraight, test_hal::now, 1.0f));
+  CHECK(test_hal::duty[14] == 819 && test_hal::duty[15] == 819);
   CHECK(Drive(DriveMode::kLeft, test_hal::now));
   CHECK(!test_hal::levels[10] && test_hal::levels[11]);
+  CHECK(test_hal::duty[14] == 409 && test_hal::duty[15] == 409);
   CHECK(Drive(DriveMode::kRight, test_hal::now));
   CHECK(test_hal::levels[10] && !test_hal::levels[11]);
   const auto spec = emg_robot5_model_spec();

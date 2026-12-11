@@ -102,7 +102,7 @@ CalibrationScreen MakeCalibrationScreen(const EmgOutput& output, bool emg_ready,
     return {"CALIBRATION DONE", "READY", "VIEW LIVE IN TERMINAL", "A: RECALIBRATE"};
   }
   static constexpr const char* poses[] = {"RELAX", "FIST", "OPEN", "FLEX", "EXTEND"};
-  static constexpr const char* hints[] = {"REST YOUR HAND", "MAKE A FIST", "OPEN YOUR HAND",
+  static constexpr const char* hints[] = {"REST YOUR HAND", "SQUEEZE FIRMLY", "OPEN YOUR HAND",
                                           "BEND WRIST IN", "BEND WRIST BACK"};
   const unsigned motion = std::min<unsigned>(output.calibration_motion, 4);
   CalibrationScreen screen{};

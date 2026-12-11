@@ -109,7 +109,7 @@ class Logger:
         self.predictions.flush()
         if not self.calibrating and (self.count == 1 or self.count % self.display_every == 0):
             scores = "  " + " ".join(f"{key[2:]}={float(row[key]):.1%}" for key in ROBOT5_FIELDS[9:]) if robot5 else ""
-            activity = "" if robot5 else f"activity={float(row['activity']):6.2f}  "
+            activity = f"{'rms' if robot5 else 'activity'}={float(row['activity']):6.2f}  "
             print(f"#{number:6d}  {row['label']:16s} {float(row['confidence']):6.1%}  "
                   f"{activity}stable={row['stable_action']:16s}  "
                   f"infer={int(row['inference_us']) / 1000:6.2f} ms  sample={row['last_sample']}{scores}", flush=True)

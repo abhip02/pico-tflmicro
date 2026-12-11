@@ -40,6 +40,8 @@ struct Runtime {
   tflite::MicroInterpreter* interp = nullptr;
   float in_scale = 1.0f, out_scale = 1.0f;
   int32_t in_zp = 0, out_zp = 0;
+  int32_t q_mult_128 = 0, q_mult_256 = 0; /* Q16 integer front-end multipliers (0 soft-float!) */
+  int embed_ch = 12, embed_dim = EMG_EMBED_DIM;
 
   /* Rolling 52x8 buffer */
   int8_t ring[EMG_WINDOW_SAMPLES][EMG_CHANNELS];
@@ -65,8 +67,8 @@ static Runtime g;
 
 static inline float relu6(float x) { return x <= 0.0f ? 0.0f : (x >= 6.0f ? 6.0f : x); }
 
-static inline int8_t quant_i8(float x, float inv_s, int32_t zp) {
-  int32_t q = static_cast<int32_t>(floorf(x * inv_s + 0.5f)) + zp;
+static inline int8_t quant_q16(int32_t val, int32_t mult_q16, int32_t zp) {
+  int32_t q = ((val * mult_q16 + 32768) >> 16) + zp;
   return static_cast<int8_t>(q < -128 ? -128 : (q > 127 ? 127 : q));
 }
 
@@ -109,7 +111,9 @@ static bool run_backbone(const int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS],
   }
 
   int8_t* dst = g.interp->input(0)->data.int8;
-  const float inv_s = 1.0f / g.in_scale;
+  const int32_t m128 = g.q_mult_128;
+  const int32_t m256 = g.q_mult_256;
+  const int32_t zp = g.in_zp;
   for (int t = 0; t < EMG_WINDOW_SAMPLES; ++t) {
     int32_t av[EMG_CHANNELS], sum_av = 0;
     for (int p = 0; p < EMG_CHANNELS; ++p) {
@@ -117,30 +121,28 @@ static bool run_backbone(const int8_t win[EMG_WINDOW_SAMPLES][EMG_CHANNELS],
       av[p] = v < 0 ? -v : v;
       sum_av += av[p];
     }
-    float rmean = static_cast<float>(sum_av >> 3) * (1.0f / 128.0f);
+    const int32_t rmean = sum_av >> 3;
     for (int p = 0; p < EMG_CHANNELS; ++p) {
-      float c0 = static_cast<float>(x_dc[t][p]) * (1.0f / 128.0f);
-      float c1 = static_cast<float>(av[p]) * (1.0f / 128.0f);
-      float c2 = c1 - rmean;
-      float c3 = 0.0f;
+      int32_t dv = 0;
       if (t > 0) {
-        int32_t dv = x_dc[t][p] - x_dc[t - 1][p];
-        c3 = static_cast<float>(dv < 0 ? -dv : dv) * (1.0f / 256.0f);
+        dv = x_dc[t][p] - x_dc[t - 1][p];
+        if (dv < 0) dv = -dv;
       }
       int b = (t * EMG_CHANNELS + p) * 4;
-      dst[b + 0] = quant_i8(c0, inv_s, g.in_zp);
-      dst[b + 1] = quant_i8(c1, inv_s, g.in_zp);
-      dst[b + 2] = quant_i8(c2, inv_s, g.in_zp);
-      dst[b + 3] = quant_i8(c3, inv_s, g.in_zp);
+      dst[b + 0] = quant_q16(x_dc[t][p], m128, zp);
+      dst[b + 1] = quant_q16(av[p], m128, zp);
+      dst[b + 2] = quant_q16(av[p] - rmean, m128, zp);
+      dst[b + 3] = quant_q16(dv, m256, zp);
     }
   }
 
   if (g.interp->Invoke() != kTfLiteOk) return false;
 
-  /* Transpose TFLite NHWC [1,1,8,12] -> [12][8] ring embedding */
+  /* Transpose TFLite NHWC [1,1,8,embed_ch] -> [embed_ch][8] ring embedding */
   const int8_t* src = g.interp->output(0)->data.int8;
+  const int ec = g.embed_ch;
   for (int p = 0; p < EMG_CHANNELS; ++p) {
-    for (int c = 0; c < 12; ++c) out_c12_p8[c * EMG_CHANNELS + p] = src[p * 12 + c];
+    for (int c = 0; c < ec; ++c) out_c12_p8[c * EMG_CHANNELS + p] = src[p * ec + c];
   }
   return true;
 }
@@ -150,7 +152,9 @@ static void align_and_hidden(const int8_t emb[EMG_EMBED_DIM],
                              int half_pod,
                              float h[EMG_HEAD_HIDDEN]) {
   float x[EMG_EMBED_DIM];
-  for (int c = 0; c < 12; ++c) {
+  const int ec = g.embed_ch;
+  const int ed = g.embed_dim;
+  for (int c = 0; c < ec; ++c) {
     int base = c * EMG_CHANNELS;
     for (int p = 0; p < EMG_CHANNELS; ++p) {
       int p0 = (p - shift) & 7;
@@ -165,9 +169,9 @@ static void align_and_hidden(const int8_t emb[EMG_EMBED_DIM],
     }
   }
   for (int i = 0; i < EMG_HEAD_HIDDEN; ++i) {
-    const float* row = g.model.head0_weight + i * EMG_EMBED_DIM;
+    const float* row = g.model.head0_weight + i * ed;
     float acc = g.model.head0_bias[i];
-    for (int j = 0; j < EMG_EMBED_DIM; ++j) acc += row[j] * x[j];
+    for (int j = 0; j < ed; ++j) acc += row[j] * x[j];
     h[i] = relu6(acc);
   }
 }
@@ -325,6 +329,11 @@ bool emg_init(const EmgModelSpec* model, EmgOutput* initial_ui) {
   g.in_zp = g.interp->input(0)->params.zero_point;
   g.out_scale = g.interp->output(0)->params.scale;
   g.out_zp = g.interp->output(0)->params.zero_point;
+  g.q_mult_128 = static_cast<int32_t>(floorf(65536.0f / (128.0f * g.in_scale) + 0.5f));
+  g.q_mult_256 = static_cast<int32_t>(floorf(65536.0f / (256.0f * g.in_scale) + 0.5f));
+  g.embed_ch = g.interp->output(0)->dims->data[3];
+  g.embed_dim = g.embed_ch * EMG_CHANNELS;
+  if (g.embed_dim <= 0 || g.embed_dim > EMG_EMBED_DIM) return false;
 
   g.model = *model;
   g.state = EMG_STATE_WAIT_START;
